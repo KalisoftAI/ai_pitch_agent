@@ -1,0 +1,90 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "StoryboardResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "stages": [
+    "new_prospect",
+    "contacted",
+    "interested",
+    "quotation",
+    "follow_up",
+    "won",
+    "lost"
+  ],
+  "note": "Derived for examples only. Production storyboard must read the existing sales pipeline; it must not create a second pipeline.",
+  "data": [
+    {
+      "card_id": "SB-EXT-CED-0001",
+      "contact_id": "EXT-CED-0001",
+      "company_id": "EXT-CO-0001",
+      "display_name": "Sandesh Neve Premier Enterprises",
+      "stage": "quotation",
+      "stage_basis": "derived_from_call_status",
+      "call_status": null,
+      "requirements": "quotation sent",
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    },
+    {
+      "card_id": "SB-EXT-CED-0002",
+      "contact_id": "EXT-CED-0002",
+      "company_id": "EXT-CO-0002",
+      "display_name": "vertex filems",
+      "stage": "new_prospect",
+      "stage_basis": "derived_from_call_status",
+      "call_status": null,
+      "requirements": "details sent",
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    },
+    {
+      "card_id": "SB-EXT-CED-0003",
+      "contact_id": "EXT-CED-0003",
+      "company_id": "EXT-CO-0003",
+      "display_name": "DCG TECH LTD",
+      "stage": "contacted",
+      "stage_basis": "derived_from_call_status",
+      "call_status": "Invalid number",
+      "requirements": null,
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    },
+    {
+      "card_id": "SB-EXT-CED-0004",
+      "contact_id": "EXT-CED-0004",
+      "company_id": null,
+      "display_name": "SUNSHINE ENTERPRISES",
+      "stage": "contacted",
+      "stage_basis": "derived_from_call_status",
+      "call_status": "no rerequirement",
+      "requirements": null,
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    },
+    {
+      "card_id": "SB-EXT-CED-0005",
+      "contact_id": "EXT-CED-0005",
+      "company_id": null,
+      "display_name": "GLOBE TECHNOLOGY",
+      "stage": "contacted",
+      "stage_basis": "derived_from_call_status",
+      "call_status": "invalid",
+      "requirements": null,
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    },
+    {
+      "card_id": "SB-EXT-CED-0006",
+      "contact_id": "EXT-CED-0006",
+      "company_id": null,
+      "display_name": "WESTERN REFRIGERATION PRIVATE LIMITED",
+      "stage": "contacted",
+      "stage_basis": "derived_from_call_status",
+      "call_status": "not answered",
+      "requirements": null,
+      "next_follow_up": null,
+      "pipeline_link": "existing_opportunity_record"
+    }
+  ]
+}

@@ -339,6 +339,28 @@ Consent values must come from recorded evidence. A missing consent column means 
 | POST | `/api/outreach/webhooks/whatsapp/` | Status events (signature + dedupe) |
 | GET | `/api/outreach/campaigns/{id}/analytics/` | Campaign analytics |
 
+### 7.1 JSON response bundle (minimal, model-agnostic)
+
+Published at `gs://kalika_enterprises/sales-metadata/customer-engagement-desk/`.
+Each file is a compact response example for a distinct response model, grounded in the GCS sources.
+
+| File | Response model | Records | Purpose |
+|---|---|---:|---|
+| `manifest.json` | BundleManifest | 9 files | Index, exact counts, supported models |
+| `responses/contacts.response.json` | ContactsResponse | 6 | Masked sample contacts + aggregates |
+| `responses/company_intelligence.response.json` | CompanyIntelligenceResponse | 3 | Company fields + Maps search URL |
+| `responses/storyboard.response.json` | StoryboardResponse | 6 | Stage cards linked to existing pipeline |
+| `responses/templates.response.json` | TemplateStudioResponse | 2 + 2 | Preserved templates + Instagram links |
+| `responses/campaign.response.json` | CampaignResponse | 1 | 787 selected / 0 eligible (consent unknown) |
+| `responses/message_status.response.json` | MessageStatusResponse | 1 | State machine example |
+| `responses/analytics.response.json` | EngagementAnalyticsResponse | 11 metrics | Metric definitions + baseline |
+| `responses/patterns.response.json` | EngagementPatternsResponse | 11 patterns | Chat/workbook patterns with evidence counts |
+
+Supported model tiers (all must emit the same schema): local `qwen2.5:0.5b`, `qwen2.5:3b`,
+`llama3.1:8b`; cloud `gemini-2.0-flash`, `gemini-2.5-flash`, `gemini-2.5-pro`; `gemma-4-27b-it`;
+`echo` fallback. No model may invent contacts, consent, delivery or read state. Phone/email in
+examples are masked; pattern counts are chat-line regex matches, not conversion counts.
+
 ---
 
 ## 8. Roadmap phases

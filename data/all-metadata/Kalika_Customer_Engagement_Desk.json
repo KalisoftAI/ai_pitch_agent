@@ -257,8 +257,32 @@
   "local_artifacts": {
     "markdown": "docs/new-sales-updates/Kalika_Customer_Engagement_Desk_Roadmap.md",
     "json": "data/all-metadata/Kalika_Customer_Engagement_Desk.json",
+    "json_response_bundle": "data/all-metadata/customer-engagement-desk/manifest.json",
     "updated_roadmap": "gcs_data/sales-metadata__Kalika_Real_Time_Customer_Feedback_System.md",
     "published_to": "gs://kalika_enterprises/sales-metadata/"
+  },
+  "json_response_bundle": {
+    "gcs_manifest": "gs://kalika_enterprises/sales-metadata/customer-engagement-desk/manifest.json",
+    "files": 9,
+    "response_models": [
+      "ContactsResponse",
+      "CompanyIntelligenceResponse",
+      "StoryboardResponse",
+      "TemplateStudioResponse",
+      "CampaignResponse",
+      "MessageStatusResponse",
+      "EngagementAnalyticsResponse",
+      "EngagementPatternsResponse"
+    ],
+    "patterns": 11,
+    "supported_models": {
+      "local": ["qwen2.5:0.5b", "qwen2.5:3b", "llama3.1:8b"],
+      "cloud": ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-2.5-pro"],
+      "gemma": ["gemma-4-27b-it"],
+      "fallback": ["echo"]
+    },
+    "pii": "examples masked; no consent asserted",
+    "rule": "all models emit the same schema; no model may invent contacts, consent, delivery or read state"
   },
   "verification": {
     "toolchain": {"python": "3.14.4", "pandas": "3.0.5", "openpyxl": "3.1.5"},

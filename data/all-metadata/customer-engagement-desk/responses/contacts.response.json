@@ -1,0 +1,128 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "ContactsResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "source": {
+    "gcs": "gs://kalika_enterprises/sales-contacts/",
+    "spec": "gs://sales-crm/prompts/Kalika_Customer_Engagement_Desk_Specification (1).zip"
+  },
+  "aggregates": {
+    "unique_phones": 787,
+    "unique_emails": 351,
+    "consent_column_present": false,
+    "consent_default": "UNKNOWN"
+  },
+  "data": [
+    {
+      "contact_id": "EXT-CED-0001",
+      "company_id": "EXT-CO-0001",
+      "company_name": "Sandesh Neve Premier Enterprises",
+      "contact_name": null,
+      "phone": "+91-******1073",
+      "email": null,
+      "category": "Busy now",
+      "website": null,
+      "call_status": null,
+      "requirements": "quotation sent",
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 2
+      }
+    },
+    {
+      "contact_id": "EXT-CED-0002",
+      "company_id": "EXT-CO-0002",
+      "company_name": "vertex filems",
+      "contact_name": null,
+      "phone": "+91-******1516",
+      "email": null,
+      "category": null,
+      "website": "Details sent",
+      "call_status": null,
+      "requirements": "details sent",
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 3
+      }
+    },
+    {
+      "contact_id": "EXT-CED-0003",
+      "company_id": "EXT-CO-0003",
+      "company_name": "DCG TECH LTD",
+      "contact_name": null,
+      "phone": "+91-******1652",
+      "email": null,
+      "category": "Corporate office",
+      "website": "https://www.ecommercepackaging.in/",
+      "call_status": "Invalid number",
+      "requirements": null,
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 4
+      }
+    },
+    {
+      "contact_id": "EXT-CED-0004",
+      "company_id": null,
+      "company_name": null,
+      "contact_name": "SUNSHINE ENTERPRISES",
+      "phone": "+91-******3453",
+      "email": "h***@sunshineenterprises.org.in",
+      "category": null,
+      "website": null,
+      "call_status": "no rerequirement",
+      "requirements": null,
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "new_list",
+        "row": 2
+      }
+    },
+    {
+      "contact_id": "EXT-CED-0005",
+      "company_id": null,
+      "company_name": null,
+      "contact_name": "GLOBE TECHNOLOGY",
+      "phone": "+91-******9680",
+      "email": "p***@yahoo.com",
+      "category": "Retail",
+      "website": null,
+      "call_status": "invalid",
+      "requirements": null,
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "new_list",
+        "row": 3
+      }
+    },
+    {
+      "contact_id": "EXT-CED-0006",
+      "company_id": null,
+      "company_name": null,
+      "contact_name": "WESTERN REFRIGERATION PRIVATE LIMITED",
+      "phone": "+91-******1200",
+      "email": "s***@westernequipments.com",
+      "category": null,
+      "website": null,
+      "call_status": "not answered",
+      "requirements": null,
+      "whatsapp_consent": "UNKNOWN",
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "new_list",
+        "row": 4
+      }
+    }
+  ],
+  "pii": "Phone and email are masked (last 4 / domain kept). No consent is asserted.",
+  "quality_note": "Source workbooks show column drift: call-status text can appear in Category/Website columns (e.g. 'Busy now', 'Details sent'). Examples preserve observed values; validate field mapping before import."
+}

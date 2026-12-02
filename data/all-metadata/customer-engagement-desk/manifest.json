@@ -1,0 +1,89 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/manifest/v1",
+  "generated_at": "2026-12-02",
+  "bundle": "customer-engagement-desk",
+  "gcs_base": "gs://kalika_enterprises/sales-metadata/customer-engagement-desk/",
+  "exact_counts": {
+    "unique_phones": 787,
+    "unique_emails": 351,
+    "unique_company_strings": 471,
+    "unique_contact_name_strings": 774,
+    "chat_messages": 61
+  },
+  "supported_models": {
+    "note": "All AI/LLM models must emit the same response schema. No model may invent contacts, consent, delivery or read state.",
+    "local": [
+      "qwen2.5:0.5b",
+      "qwen2.5:3b",
+      "llama3.1:8b"
+    ],
+    "cloud": [
+      "gemini-2.0-flash",
+      "gemini-2.5-flash",
+      "gemini-2.5-pro"
+    ],
+    "gemma": [
+      "gemma-4-27b-it"
+    ],
+    "fallback": [
+      "echo"
+    ]
+  },
+  "quality_notes": [
+    "Source sheets show column drift; validate field mapping before import.",
+    "Phone/email examples are masked; no consent is asserted.",
+    "Pattern counts are chat-line regex matches, not conversion counts."
+  ],
+  "responses": [
+    {
+      "file": "responses/contacts.response.json",
+      "model": "ContactsResponse",
+      "records": 6
+    },
+    {
+      "file": "responses/company_intelligence.response.json",
+      "model": "CompanyIntelligenceResponse",
+      "records": 3
+    },
+    {
+      "file": "responses/storyboard.response.json",
+      "model": "StoryboardResponse",
+      "records": 6
+    },
+    {
+      "file": "responses/templates.response.json",
+      "model": "TemplateStudioResponse",
+      "records": 2
+    },
+    {
+      "file": "responses/campaign.response.json",
+      "model": "CampaignResponse",
+      "records": 1
+    },
+    {
+      "file": "responses/message_status.response.json",
+      "model": "MessageStatusResponse",
+      "records": 1
+    },
+    {
+      "file": "responses/analytics.response.json",
+      "model": "EngagementAnalyticsResponse",
+      "records": 1
+    },
+    {
+      "file": "responses/patterns.response.json",
+      "model": "EngagementPatternsResponse",
+      "records": 11
+    }
+  ],
+  "sources": {
+    "spec": "gs://sales-crm/prompts/Kalika_Customer_Engagement_Desk_Specification (1).zip",
+    "sales_new": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+    "marketing_workbooks": [
+      "gs://kalika_enterprises/sales-contacts/RECENT_marketing_list_kalika.xlsx",
+      "gs://kalika_enterprises/sales-contacts/marketing_list_kalika (1).xlsx",
+      "gs://kalika_enterprises/sales-contacts/marketing_list_kalika (2).xlsx",
+      "gs://kalika_enterprises/sales-contacts/sales-contacts__marketing_list_kalika_(1).xlsx"
+    ]
+  }
+}

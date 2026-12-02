@@ -1,0 +1,20 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "MessageStatusResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "data": {
+    "message_id": "MSG-CED-0001",
+    "campaign_id": "CMP-CED-2026-001",
+    "contact_id": "EXT-CED-0001",
+    "provider_message_id": null,
+    "status": "QUEUED",
+    "submitted_at": null,
+    "delivered_at": null,
+    "read_at": null,
+    "failed_at": null,
+    "failure_reason": null,
+    "retry_count": 0,
+    "state_rule": "submitted != delivered; delivered != read; only provider webhooks advance state"
+  }
+}

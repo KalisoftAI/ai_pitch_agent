@@ -1,0 +1,116 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "EngagementPatternsResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "chat_metrics": {
+    "lines": 149,
+    "messages": 61,
+    "participants": 7,
+    "images": 9,
+    "documents": 3,
+    "videos": 1,
+    "forwarded": 9,
+    "deleted": 2
+  },
+  "data_patterns": [
+    {
+      "pattern_id": "consent_gap",
+      "detail": "No consent column in any of 4 workbooks / 23 sheets",
+      "value": "0 consent records",
+      "next_action": "add consent capture before any send"
+    },
+    {
+      "pattern_id": "channel_skew",
+      "detail": "Phone reachability exceeds email reachability",
+      "value": "787 phones vs 351 emails",
+      "next_action": "WhatsApp-first after consent"
+    },
+    {
+      "pattern_id": "duplicate_workbooks",
+      "detail": "sales-contacts__marketing_list_kalika_(1).xlsx has same byte size as marketing_list_kalika (1).xlsx",
+      "value": "195781 bytes each",
+      "next_action": "dedupe by file hash before import"
+    }
+  ],
+  "data": [
+    {
+      "pattern_id": "order_signal",
+      "name": "Order / dispatch instruction",
+      "evidence_messages": 4,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "stretch_film",
+      "name": "Stretch film demand",
+      "evidence_messages": 6,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "rate_negotiation",
+      "name": "Rate comparison / negotiation",
+      "evidence_messages": 9,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "weight_tonnage",
+      "name": "Weight or tonnage quantity",
+      "evidence_messages": 5,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "urgency",
+      "name": "Same-day / urgent dispatch",
+      "evidence_messages": 5,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "invoice_grn",
+      "name": "Invoice or GRN correction",
+      "evidence_messages": 1,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "vendor_docs",
+      "name": "Vendor code / document request",
+      "evidence_messages": 4,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "sample_request",
+      "name": "Sample request",
+      "evidence_messages": 2,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "printing",
+      "name": "Printing vs non-printing",
+      "evidence_messages": 2,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "plant_billing",
+      "name": "Plant / billing entity reference",
+      "evidence_messages": 6,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    },
+    {
+      "pattern_id": "size_spec",
+      "name": "Size / micron / width specification",
+      "evidence_messages": 6,
+      "source": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "next_action": "map to template variable or campaign rule; human confirms"
+    }
+  ],
+  "method_note": "evidence_messages is the count of chat lines matching the pattern regex (case-insensitive), not a business conversion count."
+}
