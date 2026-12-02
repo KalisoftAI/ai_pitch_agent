@@ -1216,3 +1216,51 @@ Dedicated doc: `sales-metadata/Kalika_Voice_Transcription_SLM.md`.
   `VOICE_SLM_MODEL=gemma-4-27b-it`, `LLM_LOCAL_BASE_URL`, and `GEMINI_API_KEY` for audio transcription.
 - **Tests:** 14 voice tests (probe, layers, Gemma chain, fallbacks, ingest, provisioning, stats);
   full backend suite: **142 passing**.
+
+---
+
+## 21. Customer Engagement Desk — Next Roadmap (Phase 0 DONE) — 02-Dec-2026
+
+Full roadmap: `sales-metadata/Kalika_Customer_Engagement_Desk_Roadmap.md`.
+Machine-readable metadata: `sales-metadata/Kalika_Customer_Engagement_Desk.json` (schema
+`kalisoftai/customer-engagement-desk/v1`).
+
+Source spec: `gs://sales-crm/prompts/Kalika_Customer_Engagement_Desk_Specification (1).zip`
+(8,764 B; 15 sections). This section folds the spec into the existing Outreach/Sales workspace;
+it adds **no new contacts database and no second pipeline**.
+
+### 21.1 Actual data reconciliation (observed 02-Dec-2026)
+
+`kalika_enterprises/Contacts/Sales-new` contains one WhatsApp chat export
+(`Sales - Marketing-27-11.zip`, 11,587 B; `chat.md` 5,589 B + `chat.txt` 5,794 B): 149 lines,
+**61 messages, 7 participants, 9 forwarded, 9 images, 3 documents, 1 video, 2 deleted, 4 @mentions**,
+dated 27-Nov-2026. It is intent evidence, not a contact table.
+
+The structured contact pool is under `kalika_enterprises/sales-contacts/` (4 workbooks, 23 sheets).
+After phone last-10 normalization and email lowercasing, the deduplicated union is:
+
+| Measure | Exact value |
+|---|---:|
+| Unique phone numbers (WhatsApp candidates before consent) | **787** |
+| Unique email addresses | **351** |
+| Unique company strings (case-insensitive) | **471** |
+| Unique contact-name strings (case-insensitive) | **774** |
+
+No workbook has a consent column, so all imported contacts default to **UNKNOWN** (never `OPTED_IN`).
+Existing app snapshot (local dev DB, 2026-11-08, reference only): 8,796 contacts, 1,033 marketing
+companies (481 email / 536 phone / 489 category), 26 templates, 14 campaigns, 32 campaign messages.
+
+### 21.2 Roadmap phases
+
+| Phase | Workstream | Status |
+|---|---|---|
+| P0 | Spec intake, repository audit, data reconciliation, roadmap + JSON publication | **DONE (deployed 02-Dec-2026)** |
+| P1 | Contact Desk foundation: reuse 8,796 contacts / 1,033 companies; map 787 phones + 351 emails; consent scaffold | NEXT |
+| P2 | Company Intelligence + Maps + Sales Storyboard | NEXT |
+| P3 | Template Studio + Instagram library + media/catalogue | NEXT |
+| P4 | WhatsApp Campaign Builder + consent/eligibility + 49-chunk queue + approval | NEXT |
+| P5 | Engagement analytics + enquiry-to-order attribution | NEXT |
+| P6 | Governance hardening + limited approved UAT send + sign-off | NEXT |
+
+Guardrail: the 49-record batch is an internal queue chunk only, never a WhatsApp sending allowance.
+Existing templates, IDs, auth/RBAC, audit and the ERP source of truth must remain intact.

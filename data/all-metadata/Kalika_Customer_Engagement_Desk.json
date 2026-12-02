@@ -1,0 +1,271 @@
+{
+  "schema": "kalisoftai/customer-engagement-desk/v1",
+  "generated_at": "2026-12-02",
+  "branch": "feature/customer-engagement-desk-roadmap",
+  "base_branch": "sales-update",
+  "repository": "KalisoftAI/ai_pitch_agent",
+  "business": "Kalika Enterprises x KalisoftAI",
+  "status": {
+    "phase0_documentation_deployment": "DONE",
+    "application_code_changes": "NOT_STARTED",
+    "production_outbound_send": "BLOCKED_PENDING_CONSENT_TEMPLATES_UAT"
+  },
+  "source_specification": {
+    "gcs_uri": "gs://sales-crm/prompts/Kalika_Customer_Engagement_Desk_Specification (1).zip",
+    "zip_bytes": 8764,
+    "files": {
+      "README.md": 935,
+      "customer_engagement_desk_spec.md": 23440
+    },
+    "sections": 15,
+    "statement": "Proposed specification, not a repository audit. Reconcile before coding. 49-record batch is an internal queue chunk only."
+  },
+  "source_data": {
+    "sales_new": {
+      "gcs_uri": "gs://kalika_enterprises/Contacts/Sales-new/Sales - Marketing-27-11.zip",
+      "zip_bytes": 11587,
+      "extracted": {
+        "chat.md": 5589,
+        "chat.txt": 5794
+      },
+      "kind": "whatsapp_chat_export",
+      "date": "2026-11-27",
+      "metrics": {
+        "source_lines": 149,
+        "parsed_messages": 61,
+        "participants": 7,
+        "forwarded_messages": 9,
+        "image_attachments": 9,
+        "document_attachments": 3,
+        "video_attachments": 1,
+        "deleted_messages": 2,
+        "at_mentions": 4,
+        "first_message_time": "9:06 am",
+        "last_message_time": "4:21 pm"
+      },
+      "participants": {
+        "Chandrakant Gadekar Kalika Sim": 42,
+        "Ganesh Kurhe Kalika": 11,
+        "Klug Asmita Pawar Lt": 3,
+        "Pooja Kalisoft Work Employeea": 2,
+        "Bharat Kumbharkar Mothe Sir": 1,
+        "My Number": 1,
+        "You": 1
+      }
+    },
+    "marketing_workbooks": [
+      {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "gcs_uri": "gs://kalika_enterprises/sales-contacts/RECENT_marketing_list_kalika.xlsx",
+        "bytes": 250873,
+        "sheet_count": 6,
+        "sheets": {
+          "new_list": {"rows": 265, "phones_nonnull": 108, "phones_unique": 107, "emails_nonnull": 62, "emails_unique": 62, "names_unique": 263},
+          "Sheet9": {"rows": 32, "phones_nonnull": 32, "phones_unique": 32, "companies_unique": 32},
+          "main list ": {"rows": 152, "phones_nonnull": 110, "phones_unique": 107, "emails_nonnull": 56, "emails_unique": 55, "companies_unique": 152},
+          "removed duplicates - mail list": {"rows": 516, "phones_nonnull": 282, "phones_unique": 280, "emails_nonnull": 230, "emails_unique": 228, "names_unique": 514},
+          "Sheet1": {"rows": 1126, "phones_nonnull": 106, "phones_unique": 106, "emails_nonnull": 96, "emails_unique": 95, "names_unique": 511},
+          "Sheet3": {"rows": 10, "kind": "call_log"}
+        }
+      },
+      {
+        "file": "marketing_list_kalika (1).xlsx",
+        "gcs_uri": "gs://kalika_enterprises/sales-contacts/marketing_list_kalika (1).xlsx",
+        "bytes": 195781,
+        "sheet_count": 4,
+        "sheets": {
+          "removed duplicates - mail list": {"rows": 514, "phones_nonnull": 266, "phones_unique": 264, "emails_nonnull": 228, "emails_unique": 226, "names_unique": 513},
+          "main list ": {"rows": 152, "phones_nonnull": 110, "phones_unique": 107, "emails_nonnull": 56, "emails_unique": 55, "companies_unique": 152},
+          "Sheet1": {"rows": 1126, "phones_nonnull": 106, "phones_unique": 106, "emails_nonnull": 96, "emails_unique": 95, "names_unique": 511},
+          "Sheet3": {"rows": 10, "kind": "call_log"}
+        }
+      },
+      {
+        "file": "marketing_list_kalika (2).xlsx",
+        "gcs_uri": "gs://kalika_enterprises/sales-contacts/marketing_list_kalika (2).xlsx",
+        "bytes": 309741,
+        "sheet_count": 9,
+        "sheets": {
+          "international contacts": {"rows": 8, "phones_nonnull": 0, "phones_unique": 0, "emails_nonnull": 0, "emails_unique": 0, "companies_unique": 8},
+          "Purchase_manager_list": {"rows": 336, "phones_nonnull": 300, "phones_unique": 245, "companies_unique": 233},
+          "south-region": {"rows": 47, "companies_unique": 46},
+          "new_list": {"rows": 264, "phones_nonnull": 196, "phones_unique": 195, "emails_nonnull": 76, "emails_unique": 76, "names_unique": 262},
+          "removed duplicates - mail list": {"rows": 516, "phones_nonnull": 282, "phones_unique": 280, "emails_nonnull": 230, "emails_unique": 228, "names_unique": 512},
+          "Sheet9": {"rows": 32, "phones_nonnull": 32, "phones_unique": 32, "companies_unique": 32},
+          "main list ": {"rows": 152, "phones_nonnull": 110, "phones_unique": 107, "emails_nonnull": 56, "emails_unique": 55, "companies_unique": 152},
+          "Sheet1": {"rows": 1126, "phones_nonnull": 106, "phones_unique": 106, "emails_nonnull": 96, "emails_unique": 95, "names_unique": 511},
+          "Sheet3": {"rows": 10, "kind": "call_log"}
+        }
+      },
+      {
+        "file": "sales-contacts__marketing_list_kalika_(1).xlsx",
+        "gcs_uri": "gs://kalika_enterprises/sales-contacts/sales-contacts__marketing_list_kalika_(1).xlsx",
+        "bytes": 195781,
+        "sheet_count": 4,
+        "duplicate_of": "marketing_list_kalika (1).xlsx",
+        "sheets": {
+          "removed duplicates - mail list": {"rows": 514, "phones_nonnull": 266, "phones_unique": 264, "emails_nonnull": 228, "emails_unique": 226, "names_unique": 513},
+          "main list ": {"rows": 152, "phones_nonnull": 110, "phones_unique": 107, "emails_nonnull": 56, "emails_unique": 55, "companies_unique": 152},
+          "Sheet1": {"rows": 1126, "phones_nonnull": 106, "phones_unique": 106, "emails_nonnull": 96, "emails_unique": 95, "names_unique": 511},
+          "Sheet3": {"rows": 10, "kind": "call_log"}
+        }
+      }
+    ],
+    "deduplicated_union": {
+      "method": "phone last-10 digits; email lowercased; company/name case-insensitive",
+      "unique_phones": 787,
+      "unique_emails": 351,
+      "unique_company_strings": 471,
+      "unique_contact_name_strings": 774,
+      "workbooks": 4,
+      "sheet_instances": 23,
+      "consent_column_present": false,
+      "consent_default": "UNKNOWN"
+    },
+    "existing_app_snapshot": {
+      "source": "local dev sales_pipeline.db",
+      "as_of": "2026-11-08",
+      "note": "Local snapshot, not production. Read live API for production numbers.",
+      "tables": {
+        "contacts": 8796,
+        "marketing_companies": 1033,
+        "tally_sales": 5902,
+        "campaign_messages": 32,
+        "campaigns": 14,
+        "message_templates": 26,
+        "whatsapp_messages": 27,
+        "company_visits": 3,
+        "erp_orders": 89,
+        "erp_dispatch": 117,
+        "users": 7,
+        "audit_logs": 158,
+        "sync_runs": 12
+      },
+      "marketing_companies_breakdown": {
+        "with_email": 481,
+        "with_phone": 536,
+        "with_category": 489
+      }
+    },
+    "gcs_bucket_context": {
+      "observed_at": "2026-11-23",
+      "buckets": {
+        "kalisoftai-datahub": {"objects": 976, "bytes": 1347152134},
+        "kalika_enterprises": {"objects": 358, "bytes": 698997262},
+        "sales-crm": {"objects": 139, "bytes": 1616994595},
+        "total": {"objects": 1473, "bytes": 3663143991}
+      },
+      "sales_metadata_before": {"objects": 25, "bytes": 7391300},
+      "sales_metadata_added_objects": 2
+    }
+  },
+  "reconciliation": {
+    "finding": "kalika_enterprises/Contacts/Sales-new is a WhatsApp chat export zip, not a structured contact table.",
+    "contact_pool_location": "kalika_enterprises/sales-contacts/ (4 workbooks, 23 sheets)",
+    "source_of_truth": "Existing Kalika ERP contact/company tables; reuse IDs; no duplicate database.",
+    "instagram_reels": [
+      "https://www.instagram.com/reel/DgRjgacgZMS/?utm_source=ig_web_copy_link&lqvp=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==",
+      "https://www.instagram.com/reel/DgXxq5ygh_8/?utm_source=ig_web_copy_link&dmpr=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
+    ]
+  },
+  "modules": [
+    "Customer & Contact Desk",
+    "Company Intelligence",
+    "Sales Storyboard",
+    "Outreach Template Studio",
+    "WhatsApp Campaign Builder",
+    "Media & Instagram Library",
+    "Engagement Analytics"
+  ],
+  "roadmap": [
+    {"phase": "P0", "workstream": "Spec intake, repository audit, data reconciliation, roadmap + JSON publication", "status": "DONE", "deployed_at": "2026-12-02", "dependency": null},
+    {"phase": "P1", "workstream": "Contact Desk data foundation: reuse 8796 contacts / 1033 companies; map 787 phones + 351 emails; dedupe; consent scaffold (UNKNOWN default)", "status": "NEXT", "dependency": "Existing contact APIs"},
+    {"phase": "P2", "workstream": "Company Intelligence + Maps + Sales Storyboard", "status": "NEXT", "dependency": "Company data + pipeline"},
+    {"phase": "P3", "workstream": "Outreach Template Studio enhancements + Instagram library + media/catalogue", "status": "NEXT", "dependency": "Existing Outreach"},
+    {"phase": "P4", "workstream": "WhatsApp Campaign Builder + consent/eligibility + 49-chunk queue + approval", "status": "NEXT", "dependency": "Templates + contacts + provider credentials"},
+    {"phase": "P5", "workstream": "Engagement analytics + enquiry-to-order attribution", "status": "NEXT", "dependency": "Webhooks + sales data"},
+    {"phase": "P6", "workstream": "Governance hardening + limited approved UAT send + sign-off", "status": "NEXT", "dependency": "P1-P5"}
+  ],
+  "campaign_execution_controls": {
+    "batch_size": 49,
+    "batch_semantics": "internal queue chunk only; not a WhatsApp sending allowance",
+    "concurrency": 1,
+    "respect_platform_limits": true,
+    "require_opt_in": true,
+    "pause_on_quality_warning": true,
+    "pause_on_rate_limit": true,
+    "retry_transient_errors": true,
+    "max_retry_attempts": 3,
+    "manual_approval_required": true
+  },
+  "analytics_metrics": [
+    "selected", "eligible", "excluded", "submitted", "sent", "delivered", "read", "failed", "responded", "interested", "converted"
+  ],
+  "api_proposals": [
+    {"method": "GET", "endpoint": "/api/contacts/sales-new/", "purpose": "Fetch existing contacts"},
+    {"method": "GET", "endpoint": "/api/companies/{id}/intelligence/", "purpose": "Company details + Maps URL"},
+    {"method": "GET", "endpoint": "/api/sales/storyboard/", "purpose": "Sales board"},
+    {"method": "GET", "endpoint": "/api/outreach/templates/", "purpose": "Existing templates"},
+    {"method": "POST", "endpoint": "/api/outreach/templates/", "purpose": "Create template"},
+    {"method": "PATCH", "endpoint": "/api/outreach/templates/{id}/", "purpose": "Update template"},
+    {"method": "GET", "endpoint": "/api/outreach/media/", "purpose": "Saved media and links"},
+    {"method": "POST", "endpoint": "/api/outreach/media/", "purpose": "Add media/link"},
+    {"method": "POST", "endpoint": "/api/outreach/campaigns/", "purpose": "Create campaign"},
+    {"method": "POST", "endpoint": "/api/outreach/campaigns/{id}/preview/", "purpose": "Preview messages"},
+    {"method": "POST", "endpoint": "/api/outreach/campaigns/{id}/approve/", "purpose": "Approve campaign"},
+    {"method": "POST", "endpoint": "/api/outreach/campaigns/{id}/execute/", "purpose": "Start execution"},
+    {"method": "POST", "endpoint": "/api/outreach/webhooks/whatsapp/", "purpose": "Receive status events"},
+    {"method": "GET", "endpoint": "/api/outreach/campaigns/{id}/analytics/", "purpose": "Campaign analytics"}
+  ],
+  "compliance_controls": [
+    "Preserve authentication, RBAC, tenant boundaries and audit",
+    "Restrict campaign approval to authorized roles",
+    "Protect phone numbers and personal data; redact PII in logs/prompts",
+    "Validate uploaded files (type/size)",
+    "Verify WhatsApp webhook signatures and deduplicate events",
+    "Store credentials in existing secrets configuration",
+    "Idempotency to prevent duplicate sends",
+    "Apply opt-outs immediately",
+    "Use approved templates where required",
+    "Follow provider rate limits; pause on quality warnings/restrictions",
+    "Never rotate numbers or change sender identity to evade limits",
+    "Never automate unofficial WhatsApp Web sending"
+  ],
+  "acceptance_criteria": [
+    "Existing contacts load without duplication; 787 phones / 351 emails reconcile where possible",
+    "Company profiles show actual details and Maps links (no invented coordinates)",
+    "Storyboard reflects the actual pipeline (no second pipeline)",
+    "Both existing templates remain functional (IDs preserved)",
+    "Both supplied Instagram links are reusable",
+    "Website, image and catalogue attachments work",
+    "Contacts selectable by filters; ineligible/opted-out excluded",
+    "49-record internal batch processes subject to platform limits",
+    "Duplicate sends prevented; statuses update only from provider webhooks",
+    "Replies and interested customers appear in the engagement timeline",
+    "Sales follow-ups link to the existing pipeline",
+    "RBAC, audit logging and existing workflows remain intact",
+    "No consent fabricated; missing consent shows UNKNOWN"
+  ],
+  "refinements_from_branches": [
+    {"branch": "feature/outreach-module-refinement", "file": "OUTREACH_MODULE_GUIDE.md", "detail": "Six-stage guided send; channel filter chips; phone-ready >= 8 digits; syntax-only email normalization; WA-11/WA-12/WA-13 placeholders; HTML-on-WhatsApp blocked"},
+    {"branch": "feature/knowledge-graph-review-uat", "file": "OUTREACH_MASTER.md", "detail": "MarketingCompany -> CampaignMessage -> Campaign model; analytics from real rows; route-order lesson; local snapshot 8796 contacts / 1033 companies / 26 templates"},
+    {"branch": "sales-gcp-migration", "file": "docs/IMPLEMENTATION_ROADMAP.md", "detail": "Security/governance/SLM routing baseline; guardrails; PII redaction; 57 tests / 74% coverage at that branch"},
+    {"branch": "feature/oct-roadmap-metadata", "file": "ROADMAP.md and PROJECT_STATUS_AND_FUTURE_SCOPE.md", "detail": "Production context: Cloud Run kalisoft-sales, Cloud SQL, asia-south1; phased delivery"},
+    {"branch": "docs/hardware-discovery-gcs-stats", "file": "docs/new-sales-updates/Hardware_USB_GCS_Data_Stats_And_Patterns.md", "detail": "Live GCS object/byte stats; contact-intent concentration; funnel drop-off; evidence-class discipline"},
+    {"branch": "sales-gcp-migration", "file": "data/all-metadata/SALES_LEAD_METADATA.md", "detail": "Mission/funnel framing; human approvals for price, technical acceptance, compliance, credit"}
+  ],
+  "local_artifacts": {
+    "markdown": "docs/new-sales-updates/Kalika_Customer_Engagement_Desk_Roadmap.md",
+    "json": "data/all-metadata/Kalika_Customer_Engagement_Desk.json",
+    "updated_roadmap": "gcs_data/sales-metadata__Kalika_Real_Time_Customer_Feedback_System.md",
+    "published_to": "gs://kalika_enterprises/sales-metadata/"
+  },
+  "verification": {
+    "toolchain": {"python": "3.14.4", "pandas": "3.0.5", "openpyxl": "3.1.5"},
+    "commands": [
+      "gcloud storage ls \"gs://kalika_enterprises/Contacts/Sales-new/\"",
+      "gcloud storage ls \"gs://kalika_enterprises/sales-contacts/\"",
+      "gcloud storage ls \"gs://kalika_enterprises/sales-metadata/Kalika_Customer_Engagement_Desk_*\""
+    ]
+  }
+}
