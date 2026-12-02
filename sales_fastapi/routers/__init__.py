@@ -5,6 +5,7 @@ from .business_kpi import router as business_kpi_router
 from .campaigns import router as campaigns_router
 from .catalog import router as catalog_router
 from .contacts import router as contacts_router
+from .customer_engagement import router as customer_engagement_router
 from .dashboard import router as dashboard_router
 from .email import router as email_router
 from .erp import router as erp_router
@@ -46,6 +47,7 @@ __all__ = [
     "campaigns_router",
     "catalog_router",
     "contacts_router",
+    "customer_engagement_router",
     "dashboard_router",
     "email_router",
     "erp_router",

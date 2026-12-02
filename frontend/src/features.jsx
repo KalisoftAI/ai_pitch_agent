@@ -8,6 +8,7 @@ import { filterByChannel, normalizeEmail, validEmail, validPhone } from "./valid
 import { CampaignManager } from "./features/CampaignManager";
 import { OutreachWhatsApp } from "./features/OutreachWhatsApp";
 import { SalesOpsStudio } from "./features/SalesOpsStudio";
+import { MarketingData } from "./features/MarketingData";
 
 const API = "/api";
 const readToken = () => sessionStorage.getItem("sales_token") || "";
@@ -3636,6 +3637,7 @@ function Templates({ onNotice }) {
 
 export { CampaignManager };
 export { SalesOpsStudio };
+export { MarketingData };
 
 // ---------------------------------------------------------------- Knowledge graph review (DEV / UAT)
 export function KnowledgeGraphReview({ onNotice, user, config }) {

@@ -18,6 +18,7 @@ from .routers import (
     campaigns_router,
     catalog_router,
     contacts_router,
+    customer_engagement_router,
     dashboard_router,
     email_router,
     erp_router,
@@ -93,6 +94,7 @@ app.include_router(ai_router, prefix=api_prefix)
 app.include_router(auth_router, prefix=api_prefix)
 app.include_router(business_kpi_router, prefix=api_prefix)
 app.include_router(contacts_router, prefix=api_prefix)
+app.include_router(customer_engagement_router, prefix=api_prefix)
 app.include_router(email_router, prefix=api_prefix)
 app.include_router(erp_router, prefix=api_prefix)
 app.include_router(sales_router, prefix=api_prefix)

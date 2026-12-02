@@ -2453,3 +2453,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width: 768px) {
   .gcs-kpi-grid { grid-template-columns:1fr; }
 }
+.ce-status-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:9px; margin-top:12px; }
+.ce-status-grid > div { display:flex; align-items:center; gap:8px; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:#fbfcfa; color:var(--muted); font-size:11px; overflow-wrap:anywhere; }
+.ce-status-grid svg { flex:none; color:var(--mint-strong); }
+.ce-tabs { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.ce-tabs button { padding:8px 13px; border:1px solid var(--line); border-radius:999px; background:#fff; color:var(--muted); font-size:11px; font-weight:700; }
+.ce-tabs button.active { border-color:var(--mint-strong); background:#eef8f0; color:var(--deep); }
+.ce-tabs button:hover { border-color:var(--mint-strong); }
+@media (max-width: 760px) { .ce-status-grid { grid-template-columns:1fr; } }
