@@ -28,6 +28,7 @@ from .sales import router as sales_router
 from .sales_ops import router as sales_ops_router
 from .scheduler import router as scheduler_router
 from .social import router as social_router
+from .storypoints import router as storypoints_router
 from .studio import router as studio_router
 from .sync import router as sync_router
 from .system import router as system_router
@@ -71,6 +72,7 @@ __all__ = [
     "sales_ops_router",
     "scheduler_router",
     "social_router",
+    "storypoints_router",
     "studio_router",
     "sync_router",
     "system_router",

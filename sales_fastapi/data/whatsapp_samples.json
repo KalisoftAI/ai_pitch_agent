@@ -1,6 +1,11 @@
 {
   "post_links": [
     {
+      "key": "instagram_reel_action",
+      "label": "Kalika Factory Action Reel",
+      "url": "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet"
+    },
+    {
       "key": "post_a",
       "label": "Post A",
       "url": "https://www.instagram.com/reel/DgfUzHlOjdf/?utm_source=ig_web_copy_link&lqvp=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
@@ -157,6 +162,30 @@
       "variables": [
         "company",
         "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Expressive Unread WhatsApp Graveyard (Witty B2B)",
+      "category": "expressive_humor",
+      "body": "Hey there! 👋🏻✨\n\nMy WhatsApp is currently a graveyard of unread messages 📱💀\n\nSo, if I don’t reply immediately, I’m not ghosting you — just trying to survive work, life & the daily chaos! 🎪☕😭\n\n📧 The best way to reach me: 💼✨\nEmails have a much better survival rate around here! 🫠📩\n\n📞 Calls = Emergency Only 🚨\n(Think life-or-death situations 🫂, alien invasions 👽, or free food 🍕)\n\nThanks for your patience, understanding & good vibes! 🧘🏻‍♀️✌🏻✨",
+      "post_key": "post_a",
+      "variables": []
+    },
+    {
+      "name": "Complete Industrial Packaging Solutions (Full Range)",
+      "category": "industrial_showcase",
+      "body": "🏭 Kalika Enterprises – Complete Industrial Packaging Solutions!\n\nFrom product protection to workplace safety, we deliver quality, reliability, and performance.\n\n📦 Our Product Range:\n🔹 Stretch Film – Reliable & Secure Packaging\n🔹 VCI Bags – Advanced Corrosion Protection\n🔹 BOPP Tape – Strong & Durable Sealing\n🔹 Knitted Hand Gloves – Workplace Safety\n🔹 Tarpaulin – Tough & Durable Industrial Coverage\n\nQuality Products. Reliable Supply. Stronger Partnerships. 🤝\n\n🌐 www.kalikaindia.com\n📩 kalikaenterprises@gmail.com\n\n#KalikaEnterprises #IndustrialPackaging #StretchFilm #VCIBags #BOPPTape #SafetyGloves #Tarpaulin #PackagingSolutions #Manufacturing",
+      "post_key": "post_a",
+      "variables": []
+    },
+    {
+      "name": "Factory Reel & Dispatch Demo (Instagram Video Link)",
+      "category": "video_reel",
+      "body": "🏭 See Kalika Packaging in Action! 🎥✨\n\nWatch our high-tenacity stretch film test and factory dispatch reel here:\n{{post_link}}\n\n🔹 300% Pre-stretch Elongation & Puncture Resistance\n🔹 7-10 Tons/day direct factory capacity from MIDC Ahmednagar\n🔹 Custom gauges (23 to 51 microns) for {{company}}\n\nReply YES to receive current spot rates or dispatch sample test rolls! 📦🚀",
+      "post_key": "instagram_reel_action",
+      "variables": [
+        "company",
         "post_link"
       ]
     }

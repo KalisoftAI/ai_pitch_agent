@@ -52,6 +52,11 @@ GCS_FLOW_SUBPREFIX = "kalika_enterprises/sales-metadata/sales-app-data/whatsapp-
 
 DEFAULT_POST_LINKS = [
     {
+        "key": "instagram_reel_action",
+        "label": "Kalika Factory Action Reel",
+        "url": "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+    },
+    {
         "key": "post_a",
         "label": "Instagram Post A (Latest Update)",
         "url": "https://www.instagram.com/reel/DgfUzHlOjdf/?utm_source=ig_web_copy_link&lqvp=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA==",

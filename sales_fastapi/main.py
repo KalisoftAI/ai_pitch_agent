@@ -42,6 +42,7 @@ from .routers import (
     sales_router,
     scheduler_router,
     social_router,
+    storypoints_router,
     studio_router,
     sync_router,
     system_router,
@@ -100,6 +101,7 @@ app.include_router(erp_router, prefix=api_prefix)
 app.include_router(sales_router, prefix=api_prefix)
 app.include_router(catalog_router, prefix=api_prefix)
 app.include_router(social_router, prefix=api_prefix)
+app.include_router(storypoints_router, prefix=api_prefix)
 app.include_router(governance_router, prefix=api_prefix)
 app.include_router(llm_router, prefix=api_prefix)
 app.include_router(marketing_companies_router, prefix=api_prefix)

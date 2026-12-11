@@ -994,3 +994,39 @@ class StudioRefinement(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
 
 
+class CustomerStoryPoint(Base):
+    """Customer story point & emotional engagement state with GCS sync."""
+
+    __tablename__ = "customer_storypoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    company_name: Mapped[str] = mapped_column(String(255), index=True)
+    contact_person: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(64), default="", index=True)
+    email: Mapped[str] = mapped_column(String(255), default="")
+    location: Mapped[str] = mapped_column(String(255), default="")
+    assigned_executive: Mapped[str] = mapped_column(String(128), default="Chandrakant Gadekar")
+    current_stage: Mapped[str] = mapped_column(String(64), default="lead", index=True)
+    sentiment: Mapped[str] = mapped_column(String(32), default="positive")
+    pain_points: Mapped[str] = mapped_column(Text, default="")
+    last_context: Mapped[str] = mapped_column(Text, default="")
+    next_cta: Mapped[str] = mapped_column(Text, default="")
+    emotional_hook: Mapped[str] = mapped_column(String(255), default="")
+    recommended_tone: Mapped[str] = mapped_column(String(64), default="expressive_humor")
+    generated_message: Mapped[str] = mapped_column(Text, default="")
+    social_video_url: Mapped[str] = mapped_column(
+        String(1024),
+        default="https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+    )
+    gcs_sync_path: Mapped[str] = mapped_column(
+        String(512),
+        default="kalika_enterprises/Contacts/Sales-new/customer_storypoints.json",
+    )
+    status: Mapped[str] = mapped_column(String(32), default="ready", index=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+

@@ -3942,6 +3942,8 @@ export function FieldSalesTracker({ onNotice, user }) {
   const [storiesData, setStoriesData] = useState(null);
   const [visits, setVisits] = useState([]);
   const [stats, setStats] = useState(null);
+  const [storypoints, setStorypoints] = useState([]);
+  const [storyTemplates, setStoryTemplates] = useState([]);
   const [execFilter, setExecFilter] = useState("all");
   const [loading, setLoading] = useState(false);
 
@@ -3949,6 +3951,17 @@ export function FieldSalesTracker({ onNotice, user }) {
   const [showAddGoalModal, setShowAddGoalModal] = useState(false);
   const [showUpdateProgressModal, setShowUpdateProgressModal] = useState(null);
   const [showAddVisitModal, setShowAddVisitModal] = useState(false);
+  const [dynamicMsgModal, setDynamicMsgModal] = useState(null);
+  const [dynForm, setDynForm] = useState({
+    tone: "expressive_humor",
+    last_context: "",
+    next_cta: "",
+    pain_points: "",
+    social_video_url: "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+    model: "gemini-2.5-flash-lite",
+  });
+  const [dynBusy, setDynBusy] = useState(false);
+  const [gcsSyncBusy, setGcsSyncBusy] = useState(false);
 
   // New Goal Form
   const [goalForm, setGoalForm] = useState({
@@ -3991,16 +4004,20 @@ export function FieldSalesTracker({ onNotice, user }) {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [g, s, v, st] = await Promise.all([
+      const [g, s, v, st, sp, tpls] = await Promise.all([
         request("/visits/goals").catch(() => []),
         request("/visits/executive-stories").catch(() => null),
         request("/visits?limit=50").catch(() => []),
         request("/visits/stats").catch(() => null),
+        request("/storypoints").catch(() => []),
+        request("/storypoints/templates").catch(() => null),
       ]);
       setGoals(Array.isArray(g) ? g : []);
       setStoriesData(s);
       setVisits(Array.isArray(v) ? v : []);
       setStats(st);
+      setStorypoints(Array.isArray(sp) ? sp : []);
+      setStoryTemplates(tpls?.templates || []);
     } catch (err) {
       onNotice?.({ type: "error", text: err.message });
     } finally {
@@ -4142,6 +4159,76 @@ export function FieldSalesTracker({ onNotice, user }) {
     }
   };
 
+  const seedStorypoints = async () => {
+    try {
+      const res = await request("/storypoints/seed-defaults", { method: "POST" });
+      onNotice?.({
+        type: "success",
+        text: `Seeded ${res.created} customer story points for Chandrakant Gadekar & Vikas Kumbharkar.`,
+      });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const syncStorypointsGcs = async () => {
+    setGcsSyncBusy(true);
+    try {
+      const res = await request("/storypoints/sync-gcs", { method: "POST", body: JSON.stringify({}) });
+      onNotice?.({
+        type: "success",
+        text: `Synced ${res.synced_records} story points to ${res.primary_target_path} and ${res.crm_target_path}.`,
+      });
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setGcsSyncBusy(false);
+    }
+  };
+
+  const openDynamicModal = (sp) => {
+    setDynForm({
+      tone: sp.recommended_tone || "expressive_humor",
+      last_context: sp.last_context || "",
+      next_cta: sp.next_cta || "",
+      pain_points: sp.pain_points || "",
+      social_video_url: sp.social_video_url || "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+      model: "gemini-2.5-flash-lite",
+    });
+    setDynamicMsgModal(sp);
+  };
+
+  const handleDynamicSynth = async (e) => {
+    e.preventDefault();
+    if (!dynamicMsgModal) return;
+    setDynBusy(true);
+    try {
+      const res = await request("/storypoints/synthesize-dynamic", {
+        method: "POST",
+        body: JSON.stringify({
+          storypoint_id: dynamicMsgModal.id,
+          tone: dynForm.tone,
+          last_context: dynForm.last_context,
+          next_cta: dynForm.next_cta,
+          pain_points: dynForm.pain_points,
+          social_video_url: dynForm.social_video_url,
+          model: dynForm.model,
+        }),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Message synthesized via ${res.model_used || "Flash-Lite"} (Cost: $${res.cost_usd || 0.0}).`,
+      });
+      setDynamicMsgModal(null);
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setDynBusy(false);
+    }
+  };
+
   // Filtered goals & visits
   const filteredGoals = goals.filter((g) => {
     if (execFilter === "all") return true;
@@ -4151,6 +4238,11 @@ export function FieldSalesTracker({ onNotice, user }) {
   const filteredVisits = visits.filter((v) => {
     if (execFilter === "all") return true;
     return (v.sales_person || "").toLowerCase().includes(execFilter.toLowerCase());
+  });
+
+  const filteredStorypoints = storypoints.filter((sp) => {
+    if (execFilter === "all") return true;
+    return (sp.assigned_executive || "").toLowerCase().includes(execFilter.toLowerCase());
   });
 
   return (
@@ -4202,6 +4294,13 @@ export function FieldSalesTracker({ onNotice, user }) {
           >
             <BarChart3 size={17} />
             <span>Pipeline</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "storypoints" ? "active" : ""}`}
+            onClick={() => setActiveTab("storypoints")}
+          >
+            <MessageSquarePlus size={17} />
+            <span>Story Points &amp; WhatsApp</span>
           </button>
           <button
             className={`fst-nav-btn ${activeTab === "goals" ? "active" : ""}`}
@@ -4676,6 +4775,173 @@ export function FieldSalesTracker({ onNotice, user }) {
         )}
 
         {/* ============================================================== */}
+        {/* STORY POINTS & WHATSAPP TAB */}
+        {/* ============================================================== */}
+        {activeTab === "storypoints" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Customer Story Points &amp; Expressive WhatsApp</h2>
+                <p>Emotion-led B2B follow-ups, product range showcase &amp; factory reel previews</p>
+              </div>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button className="fst-secondary-btn" onClick={syncStorypointsGcs} disabled={gcsSyncBusy}>
+                  <UploadCloud size={14} className={gcsSyncBusy ? "spin" : ""} />
+                  {gcsSyncBusy ? "Syncing..." : "Sync to GCS"}
+                </button>
+                {storypoints.length === 0 && (
+                  <button className="fst-secondary-btn" onClick={seedStorypoints}>
+                    <RefreshCw size={14} /> Seed Story Points
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quick-Access Expressive Sample Templates Bar */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 18, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <b style={{ fontSize: 13, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  💡 Expressive WhatsApp Samples &amp; Hooks
+                </b>
+                <span className="fst-cost-pill">⚡ Gemini Flash-Lite / SLM ($0.0004)</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+                <div style={{ background: "#fefce8", border: "1px solid #fef08a", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#854d0e", display: "block", marginBottom: 4 }}>🎭 Relatable Humor &amp; Warmth</b>
+                  <p style={{ margin: 0, color: "#713f12", lineHeight: 1.4 }}>
+                    "My WhatsApp is currently a graveyard of unread messages 📱💀... Emails have a much better survival rate! 🫠📩"
+                  </p>
+                </div>
+                <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#166534", display: "block", marginBottom: 4 }}>🏭 Industrial Packaging Showcase</b>
+                  <p style={{ margin: 0, color: "#14532d", lineHeight: 1.4 }}>
+                    "Complete range: Stretch Film 🔹 VCI Bags 🔹 BOPP Tape 🔹 Safety Gloves 🔹 Tarpaulin. 7-10 Tons/day capacity!"
+                  </p>
+                </div>
+                <div style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#6b21a8", display: "block", marginBottom: 4 }}>🎥 Factory Video Reel Link</b>
+                  <a
+                    href="https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "#7e22ce", textDecoration: "underline", wordBreak: "break-all" }}
+                  >
+                    instagram.com/reel/Dgr6CLDuyyJ/ ↗
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter Bar */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "all" ? "active" : ""}`}
+                  style={execFilter === "all" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("all")}
+                >
+                  All ({storypoints.length})
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Chandrakant" ? "active" : ""}`}
+                  style={execFilter === "Chandrakant" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Chandrakant")}
+                >
+                  Chandrakant Gadekar
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Vikas" ? "active" : ""}`}
+                  style={execFilter === "Vikas" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Vikas")}
+                >
+                  Vikas Kumbharkar
+                </button>
+              </div>
+              <span className="fst-gcs-badge">
+                ☁️ gs://kalika_enterprises/Contacts/Sales-new/
+              </span>
+            </div>
+
+            {/* Story Points Cards Grid */}
+            <div className="fst-sp-grid">
+              {filteredStorypoints.map((sp) => (
+                <div className="fst-sp-card" key={sp.id}>
+                  <div>
+                    <div className="fst-sp-header">
+                      <div>
+                        <h4>🏢 {sp.company_name}</h4>
+                        <small style={{ color: "#64748b" }}>👤 {sp.contact_person} ({sp.phone || "No phone"})</small>
+                      </div>
+                      <span className={`fst-tone-chip ${sp.recommended_tone === "expressive_humor" ? "humor" : sp.recommended_tone === "video_reel" ? "video" : sp.recommended_tone === "emergency_direct" ? "urgent" : ""}`}>
+                        {sp.recommended_tone.replace("_", " ")}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: 12, color: (sp.assigned_executive || "").includes("Chandrakant") ? "#10b981" : "#0284c7", fontWeight: 600, margin: "4px 0 8px" }}>
+                      📍 {sp.location} · {sp.assigned_executive}
+                    </div>
+
+                    <div style={{ fontSize: 12, color: "#334155", background: "#f1f5f9", padding: "6px 10px", borderRadius: 6, marginBottom: 8 }}>
+                      <b>Pain Point / Need:</b> {sp.pain_points}
+                    </div>
+
+                    <div style={{ fontSize: 12, color: "#0369a1", marginBottom: 8 }}>
+                      <b>👉 Next CTA:</b> {sp.next_cta}
+                    </div>
+
+                    {/* Instagram Reel Preview Chip */}
+                    {sp.social_video_url && (
+                      <div className="fst-reel-card">
+                        <Video size={16} />
+                        <span>Reel: <a href={sp.social_video_url} target="_blank" rel="noreferrer">Watch Packaging Video ↗</a></span>
+                      </div>
+                    )}
+
+                    {/* Generated Expressive Message */}
+                    {sp.generated_message && (
+                      <div className="fst-msg-preview-box">
+                        {sp.generated_message}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Actions Row */}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #f1f5f9", paddingTop: 10, marginTop: 10 }}>
+                    <button
+                      className="fst-secondary-btn"
+                      style={{ padding: "5px 10px", fontSize: 12 }}
+                      onClick={() => openDynamicModal(sp)}
+                    >
+                      <Sparkles size={13} /> Re-Synthesize
+                    </button>
+                    {sp.wa_me_url ? (
+                      <a
+                        href={sp.wa_me_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="fst-wa-btn"
+                      >
+                        <Send size={13} /> Open WhatsApp
+                      </a>
+                    ) : (
+                      <span style={{ fontSize: 11, color: "#94a3b8" }}>No phone set</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {filteredStorypoints.length === 0 && (
+                <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: 40, background: "#ffffff", borderRadius: 12, border: "1px solid #e2e8f0" }}>
+                  <p style={{ color: "#64748b" }}>No customer story points found. Click "Seed Story Points" to load defaults.</p>
+                  <button className="fst-primary-btn" onClick={seedStorypoints}>
+                    <Plus size={15} /> Seed Story Points
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
         {/* DASHBOARD TAB */}
         {/* ============================================================== */}
         {activeTab === "dashboard" && (
@@ -4951,6 +5217,105 @@ export function FieldSalesTracker({ onNotice, user }) {
                 <button type="submit" className="fst-primary-btn">
                   Log Visit
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Dynamic WhatsApp Synthesis */}
+      {dynamicMsgModal && (
+        <div className="fst-modal-backdrop" onClick={() => setDynamicMsgModal(null)}>
+          <div className="fst-modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+            <div className="fst-modal-head">
+              <div>
+                <h3>Dynamic WhatsApp Synthesis</h3>
+                <small style={{ color: "#64748b" }}>
+                  {dynamicMsgModal.company_name} · {dynamicMsgModal.contact_person}
+                </small>
+              </div>
+              <button className="icon-button" onClick={() => setDynamicMsgModal(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleDynamicSynth}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Tone &amp; Emotional Hook</label>
+                  <select
+                    value={dynForm.tone}
+                    onChange={(e) => setDynForm({ ...dynForm, tone: e.target.value })}
+                  >
+                    <option value="expressive_humor">🎭 Relatable Humor &amp; Graveyard</option>
+                    <option value="industrial_showcase">🏭 Industrial Packaging Showcase</option>
+                    <option value="video_reel">🎥 Factory Instagram Reel Showcase</option>
+                    <option value="emergency_direct">🚨 Emergency / Direct Follow-up</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>AI Engine</label>
+                  <select
+                    value={dynForm.model}
+                    onChange={(e) => setDynForm({ ...dynForm, model: e.target.value })}
+                  >
+                    <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Fast, $0.0004)</option>
+                    <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                    <option value="deterministic_offline_slm">Deterministic Offline SLM ($0.00)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Previous Context / Discussion</label>
+                <textarea
+                  rows={2}
+                  placeholder="e.g. Visited factory yesterday, tested 23 micron sample roll with purchase team..."
+                  value={dynForm.last_context}
+                  onChange={(e) => setDynForm({ ...dynForm, last_context: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Next Action / CTA</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Finalize rate approval for 5 MT stretch film supply"
+                  value={dynForm.next_cta}
+                  onChange={(e) => setDynForm({ ...dynForm, next_cta: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Customer Pain Point</label>
+                <input
+                  type="text"
+                  placeholder="e.g. High film tearing during pallet wrapping at warehouse"
+                  value={dynForm.pain_points}
+                  onChange={(e) => setDynForm({ ...dynForm, pain_points: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Social Reel / Video URL</label>
+                <input
+                  type="text"
+                  placeholder="https://www.instagram.com/reel/..."
+                  value={dynForm.social_video_url}
+                  onChange={(e) => setDynForm({ ...dynForm, social_video_url: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="fst-cost-pill">⚡ Cost: $0.0004 (200 tokens)</span>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button type="button" className="fst-secondary-btn" onClick={() => setDynamicMsgModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="fst-primary-btn" disabled={dynBusy}>
+                    {dynBusy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+                    {dynBusy ? "Synthesizing..." : "Synthesize Message"}
+                  </button>
+                </div>
               </div>
             </form>
           </div>
