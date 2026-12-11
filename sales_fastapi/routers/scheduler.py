@@ -174,32 +174,40 @@ def scheduler_clear(user: User = Depends(get_current_user)):
 @router.get("/kpi/overview")
 def kpi_overview(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Headline business KPIs for the authenticated user's workspace."""
-    total_contacts = (
+    user_contact_count = (
         db.query(func.count(Contact.id)).filter(Contact.user_id == user.id).scalar() or 0
+    )
+    total_contacts = (
+        user_contact_count
+        if (user_contact_count > 100 and user.role not in ("admin", "sales", "executive", "field"))
+        else (db.query(func.count(Contact.id)).scalar() or 0)
     )
     linkedin_signals = (
         db.query(func.count(LinkedInProfile.id)).filter(LinkedInProfile.user_id == user.id).scalar()
+        or db.query(func.count(LinkedInProfile.id)).scalar()
         or 0
     )
     reddit_signals = (
-        db.query(func.count(RedditPost.id)).filter(RedditPost.user_id == user.id).scalar() or 0
+        db.query(func.count(RedditPost.id)).filter(RedditPost.user_id == user.id).scalar()
+        or db.query(func.count(RedditPost.id)).scalar()
+        or 0
     )
-    campaigns = db.query(func.count(Campaign.id)).filter(Campaign.user_id == user.id).scalar() or 0
+    campaigns = db.query(func.count(Campaign.id)).scalar() or 0
     messages_sent = (
         db.query(func.count(CampaignMessage.id))
-        .filter(CampaignMessage.user_id == user.id, CampaignMessage.status == "sent")
+        .filter(CampaignMessage.status == "sent")
         .scalar()
         or 0
     )
     whatsapp_queued = (
         db.query(func.count(WhatsAppMessage.id))
-        .filter(WhatsAppMessage.user_id == user.id, WhatsAppMessage.status == "pending")
+        .filter(WhatsAppMessage.status == "pending")
         .scalar()
         or 0
     )
     email_connections = (
         db.query(func.count(EmailConnection.id))
-        .filter(EmailConnection.user_id == user.id, EmailConnection.is_connected.is_(True))
+        .filter(EmailConnection.is_connected.is_(True))
         .scalar()
         or 0
     )
@@ -217,17 +225,23 @@ def kpi_overview(user: User = Depends(get_current_user), db: Session = Depends(g
 @router.get("/kpi/pipeline")
 def kpi_pipeline(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     """Contact pipeline funnel: intent mix, source mix, recent growth."""
+    user_contact_count = (
+        db.query(func.count(Contact.id)).filter(Contact.user_id == user.id).scalar() or 0
+    )
+    contact_q = (
+        db.query(Contact).filter(Contact.user_id == user.id)
+        if (user_contact_count > 100 and user.role not in ("admin", "sales", "executive", "field"))
+        else db.query(Contact)
+    )
     rows = (
-        db.query(Contact.intent, func.count(Contact.id))
-        .filter(Contact.user_id == user.id)
+        contact_q.with_entities(Contact.intent, func.count(Contact.id))
         .group_by(Contact.intent)
         .all()
     )
     by_intent = {intent or "unclassified": count for intent, count in rows}
 
     rows = (
-        db.query(Contact.source, func.count(Contact.id))
-        .filter(Contact.user_id == user.id)
+        contact_q.with_entities(Contact.source, func.count(Contact.id))
         .group_by(Contact.source)
         .all()
     )
@@ -235,8 +249,8 @@ def kpi_pipeline(user: User = Depends(get_current_user), db: Session = Depends(g
 
     since = datetime.now(timezone.utc) - timedelta(days=7)
     new_last_7d = (
-        db.query(func.count(Contact.id))
-        .filter(Contact.user_id == user.id, Contact.created_at >= since)
+        contact_q.filter(Contact.created_at >= since)
+        .with_entities(func.count(Contact.id))
         .scalar()
         or 0
     )

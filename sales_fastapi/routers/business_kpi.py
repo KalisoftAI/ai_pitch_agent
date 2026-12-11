@@ -41,7 +41,8 @@ def executive_overview(
     dispatch = dispatch_stats(db, day)
     orders = orders_stats(db, day)
     tally = tally_stats(db)
-    contacts = db.query(func.count(Contact.id)).filter(Contact.user_id == user.id).scalar() or 0
+    user_contacts = db.query(func.count(Contact.id)).filter(Contact.user_id == user.id).scalar() or 0
+    contacts = user_contacts if (user_contacts > 100 and user.role not in ("admin", "sales", "executive", "field")) else (db.query(func.count(Contact.id)).scalar() or 0)
     gmail_rows = (
         db.query(func.count(GmailMessage.id)).filter(GmailMessage.user_id == user.id).scalar() or 0
     )
