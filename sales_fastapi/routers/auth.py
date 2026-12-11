@@ -51,15 +51,15 @@ def google_login(
     if user is None:
         # Auto-provisioning is only reachable for allowlisted emails: the
         # allowlist check in verify_google_id_token has already rejected every
-        # other account. Admin rights come only from explicit RBAC config
-        # (ADMIN_EMAILS / users.role), never from the email alone here.
+        # other account. Admin rights come from explicit RBAC config
+        # (ADMIN_EMAILS / users.role).
         user = User(
             google_sub=claims.get("sub", email_address),
             email=email_address,
             name=claims.get("name", ""),
             picture=claims.get("picture", ""),
             domain=_domain_of(email_address),
-            role="sales",
+            role="admin" if email_address in settings.admin_emails else "sales",
         )
         db.add(user)
     else:
@@ -78,6 +78,8 @@ def google_login(
             raise HTTPException(status_code=403, detail="Account disabled")
         user.name = claims.get("name", "") or user.name
         user.picture = claims.get("picture", "") or user.picture
+        if email_address in settings.admin_emails:
+            user.role = "admin"
         # Link a dev/local placeholder subject to the real Google subject,
         # preserving the existing user id and all related data.
         sub = claims.get("sub", "")

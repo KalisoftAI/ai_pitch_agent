@@ -230,7 +230,7 @@ class Settings(BaseSettings):
     TALLY_MAX_UPLOAD_BYTES: int = Field(default=5_000_000, alias="TALLY_MAX_UPLOAD_BYTES")
 
     ADMIN_EMAILS: str = Field(
-        default="ai.solutions@kalisoftiai.in,ai.solutions@kalisoftai.in",
+        default="ai.solutions@kalisoftai.in,ai.solutions@kalisoftiai.in,kalikaenterprises@gmail.com,kalika@kalika.local",
         alias="ADMIN_EMAILS",
     )
 
