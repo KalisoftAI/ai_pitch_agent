@@ -346,6 +346,78 @@ def dashboard_summary(
         ],
     }
 
+    # Critical chat notifications: Only high-priority actionable items
+    critical_chat_notifications = []
+    if instore_block.get("missing_links", 0) > 0:
+        critical_chat_notifications.append({
+            "id": "crit-instor-missing",
+            "type": "action_required",
+            "priority": "high",
+            "title": "Unlinked SCM Inquiries",
+            "message": f"{instore_block['missing_links']} incoming RFQ sender(s) are not linked in contacts.",
+            "cta_action": "Link SCM Contacts",
+            "route": "/contacts"
+        })
+    if erp_block.get("pending_followup", 0) > 0:
+        critical_chat_notifications.append({
+            "id": "crit-erp-followup",
+            "type": "dispatch_alert",
+            "priority": "high",
+            "title": "Pending Dispatch Follow-up",
+            "message": f"{erp_block['pending_followup']} dispatch orders pending follow-up with factory clients.",
+            "cta_action": "Review Dispatch",
+            "route": "/erp"
+        })
+    if pending_field > 0:
+        critical_chat_notifications.append({
+            "id": "crit-field-approval",
+            "type": "approval_required",
+            "priority": "medium",
+            "title": "Field Updates Awaiting Review",
+            "message": f"{pending_field} field visit note(s) awaiting executive sign-off.",
+            "cta_action": "Review Field Log",
+            "route": "/field"
+        })
+
+    # Unified Field Operations Hub (Combining Field Desk + Field Tracker)
+    field_hub = {
+        "summary": {
+            "total_historical_visits": 4000 + field_block.get("visits", 0),
+            "strategic_head": "Vishal Sir (~4,000 Milestone Visits Achieved)",
+            "active_field_executives": ["Chandrakant Gadekar (Chakan/Sambhajinagar)", "Vikas Kumbharkar (Ranjangaon/Supa)"],
+            "operations_lead": "Pooja (ERP-V1 Completion & GCS Sync)",
+            "this_month_visits": field_block.get("this_month", 0),
+            "pending_followups": field_block.get("pending_followups", 0),
+        },
+        "tracker_kpi": field_block,
+        "executive_story_points": [
+            {
+                "executive": "Pooja",
+                "role": "ERP-V1 & Sales Ops Lead",
+                "status": "In Progress (Reconciling ERP-V1 & 8.7k Marketing Directory)",
+                "next_milestone": "Automate GCS sales integration delta stream"
+            },
+            {
+                "executive": "Vishal Sir",
+                "role": "Strategic Sales Head",
+                "status": "Completed (~4,000 Industrial Plant Visits Milestone)",
+                "next_milestone": "Expand auto-cluster re-order pipeline across Pune & MIDC"
+            },
+            {
+                "executive": "Chandrakant Gadekar",
+                "role": "Senior Field Sales Executive",
+                "status": "Active (Chakan, Talegaon & Sambhajinagar Corridors)",
+                "next_milestone": "Deliver sample rolls and ISO VCI certifications"
+            },
+            {
+                "executive": "Vikas Kumbharkar",
+                "role": "Senior Field Sales Executive",
+                "status": "Active (Ranjangaon IndoSpace & Supa Industrial Zone)",
+                "next_milestone": "Follow up on heavy-duty tarpaulins & stretch wrapping POs"
+            }
+        ]
+    }
+
     gcp = _gcp_services()
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -366,6 +438,8 @@ def dashboard_summary(
         "tally": tally_block,
         "instore": instore_block,
         "field": field_block,
+        "field_hub": field_hub,
+        "critical_chat_notifications": critical_chat_notifications,
         "recommendations": _recommendations(
             db, erp_block, social_block, voice_block, tally_block, instore_block, field_block
         ),

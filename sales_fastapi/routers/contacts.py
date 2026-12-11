@@ -25,6 +25,17 @@ from ..services import GCSStorage, classify_contact
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 
 
+def _get_scoped_query(db: Session, user: User, isolated: bool = False):
+    """Return contacts query: workspace-wide master directory for sales/admin/field users or when user has no isolated contacts."""
+    if isolated:
+        return db.query(Contact).filter(Contact.user_id == user.id)
+    user_count = db.query(func.count(Contact.id)).filter(Contact.user_id == user.id).scalar() or 0
+    # Unified enterprise CRM view: if user is admin/sales/field or user has < 100 contacts, show unified workspace contacts
+    if user_count < 100 or user.role in ("admin", "sales", "sales_lead", "field", "executive"):
+        return db.query(Contact)
+    return db.query(Contact).filter(Contact.user_id == user.id)
+
+
 @router.get("", response_model=list[ContactOut])
 def list_contacts(
     domain: str | None = None,
@@ -32,10 +43,12 @@ def list_contacts(
     context: str | None = None,
     source: str | None = None,
     q: str | None = Query(default=None, description="free-text search"),
+    limit: int = Query(default=1000, ge=1, le=10000, description="max rows to return"),
+    offset: int = Query(default=0, ge=0),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    query = db.query(Contact).filter(Contact.user_id == user.id)
+    query = _get_scoped_query(db, user)
     if domain:
         query = query.filter(Contact.domain.ilike(f"%{domain}%"))
     if intent:
@@ -47,9 +60,9 @@ def list_contacts(
     if q:
         like = f"%{q}%"
         query = query.filter(
-            Contact.company.ilike(like) | Contact.name.ilike(like) | Contact.email.ilike(like)
+            Contact.company.ilike(like) | Contact.name.ilike(like) | Contact.email.ilike(like) | Contact.phone.ilike(like)
         )
-    return query.order_by(Contact.created_at.desc()).all()
+    return query.order_by(Contact.created_at.desc()).offset(offset).limit(limit).all()
 
 
 @router.post("", response_model=ContactOut, status_code=201)
@@ -112,7 +125,7 @@ def contact_stats(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    base = db.query(Contact).filter(Contact.user_id == user.id)
+    base = _get_scoped_query(db, user)
 
     def group(column):
         rows = base.with_entities(column, func.count(Contact.id)).group_by(column).all()
@@ -132,7 +145,7 @@ def get_contact(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    contact = db.query(Contact).filter(Contact.id == contact_id, Contact.user_id == user.id).first()
+    contact = _get_scoped_query(db, user).filter(Contact.id == contact_id).first()
     if contact is None:
         raise HTTPException(status_code=404, detail="Contact not found")
     return contact
