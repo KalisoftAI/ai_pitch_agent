@@ -310,12 +310,320 @@ function HowItWorks({ stats, onNavigate }) {
   );
 }
 
+function CriticalAlertsBar({ notifications, onNavigate }) {
+  if (!notifications || !notifications.length) return null;
+  return (
+    <div className="critical-alerts-container">
+      {notifications.map((n) => (
+        <div key={n.id} className={`critical-alert-card ${n.priority || "medium"}`}>
+          <div className="critical-alert-left">
+            <CircleAlert size={16} />
+            <div>
+              <b>{n.title}:</b> <span>{n.message}</span>
+            </div>
+          </div>
+          <div className="critical-alert-actions">
+            <button
+              className="alert-cta-btn"
+              onClick={() => {
+                const target = (n.route || "").replace("/", "");
+                if (target) onNavigate(target);
+              }}
+            >
+              {n.cta_action || "Review"} <ArrowUpRight size={12} />
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function StoryPointsHub({ fieldHub, onNavigate }) {
+  const [open, setOpen] = useState(true);
+  const stories = fieldHub?.executive_story_points || [];
+  const summary = fieldHub?.summary || {};
+  return (
+    <div className="storypoint-hub">
+      <div className="abstraction-toggle-bar" onClick={() => setOpen(!open)}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <BriefcaseBusiness size={16} style={{ color: "var(--orange)" }} />
+          <span className="section-kicker" style={{ margin: 0, color: "var(--deep)" }}>
+            FIELD OPERATIONS &amp; STORY POINTS
+          </span>
+          <span className="badge-pill">4,000+ Plant Visits Milestone</span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <small className="muted">{open ? "Collapse" : "Expand"}</small>
+          <ChevronDown size={15} style={{ transform: open ? "rotate(180deg)" : "none", transition: "transform .2s ease" }} />
+        </div>
+      </div>
+      {open && (
+        <>
+          <div className="storypoint-grid">
+            {stories.map((st, idx) => (
+              <div key={idx} className={`storypoint-card ${st.executive?.includes("Pooja") || st.executive?.includes("Vishal") ? "highlight" : ""}`}>
+                <div className="storypoint-header">
+                  <b>{st.executive}</b>
+                  <span className={`storypoint-badge ${st.status?.includes("Completed") ? "done" : st.status?.includes("In Progress") ? "progress" : "active"}`}>
+                    {st.status?.includes("Completed") ? "Completed" : st.status?.includes("In Progress") ? "In Progress" : "Active"}
+                  </span>
+                </div>
+                <div className="storypoint-body">
+                  <small style={{ color: "var(--muted)", display: "block" }}>{st.role}</small>
+                  <span>{st.status}</span>
+                </div>
+                <div className="storypoint-next">
+                  <ArrowUpRight size={12} /> <span>{st.next_milestone}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 12, paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+            <small className="muted">
+              Active Corridors: Chakan, Talegaon, Sambhajinagar, Ranjangaon IndoSpace &amp; Supa MIDC
+            </small>
+            <button className="text-button" onClick={() => onNavigate("visits")}>
+              View all visits history <ArrowUpRight size={13} />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function SyncDetailsModal({ open, onClose, summary, onNotice }) {
+  const [syncing, setSyncing] = useState(false);
+  if (!open) return null;
+
+  const triggerGcsSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await request("/gcs/sync", { method: "POST" });
+      onNotice({ type: "success", text: `GCS sync triggered: ${res.synced || 0} objects checked.` });
+    } catch (e) {
+      onNotice({ type: "error", text: e.message });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const triggerSchedulerSweep = async () => {
+    setSyncing(true);
+    try {
+      const res = await request("/scheduler/run", { method: "POST", body: JSON.stringify({ notify_email: true }) });
+      onNotice({ type: "success", text: `Scheduler sweep ran: ${res.enqueued || 0} tasks queued.` });
+    } catch (e) {
+      onNotice({ type: "error", text: e.message });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Database size={18} style={{ color: "var(--mint-strong)" }} />
+            <h3>GCS Buckets &amp; Automated Cron Schedules</h3>
+          </div>
+          <button className="icon-button" onClick={onClose} aria-label="Close modal">
+            <X size={18} />
+          </button>
+        </div>
+        <div className="modal-body">
+          <div className="section-kicker" style={{ marginBottom: 8 }}>GCP STORAGE MEDALLION DATA LAKE</div>
+          <div className="gcs-path-grid">
+            <div className="gcs-path-card">
+              <b>gs://sales-crm/</b>
+              <p>Gold Production Lake: Curated CRM registries, verified company profiles, and BI aggregations.</p>
+              <div className="gcs-tag-row">
+                <span className="gcs-tag">Sales_Intelligence_Analysis/</span>
+                <span className="gcs-tag">Gold Layer</span>
+              </div>
+            </div>
+            <div className="gcs-path-card">
+              <b>gs://kalika_enterprises/</b>
+              <p>Silver Staging &amp; Intake: Contacts, raw catalogs, sales logs, and video scripts.</p>
+              <div className="gcs-tag-row">
+                <span className="gcs-tag">Contacts/Sales-new/</span>
+                <span className="gcs-tag">Silver Lake</span>
+              </div>
+            </div>
+            <div className="gcs-path-card">
+              <b>gs://kalisoftai-datahub/</b>
+              <p>Bronze Raw Lake: Unstructured marketing scrapes, export dumps, and audit logs.</p>
+              <div className="gcs-tag-row">
+                <span className="gcs-tag">raw-exports/</span>
+                <span className="gcs-tag">Bronze Lake</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="section-kicker" style={{ margin: "20px 0 8px" }}>ACTIVE CRON AUTOMATION SCHEDULES</div>
+          <div style={{ display: "grid", gap: 8 }}>
+            <div className="gcs-path-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <b style={{ fontFamily: "inherit" }}>Daily Contact &amp; ERP Reconciliation</b>
+                <p style={{ margin: 0 }}>Syncs Tally ERP and cleans 8.7k multi-tenant contact directories.</p>
+              </div>
+              <span className="badge-pill">04:00 AM UTC (09:30 AM IST)</span>
+            </div>
+            <div className="gcs-path-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <b style={{ fontFamily: "inherit" }}>YouTube &amp; Social Signal Scanner</b>
+                <p style={{ margin: 0 }}>Google Data API v3 token-efficient industrial keyword sweep.</p>
+              </div>
+              <span className="badge-pill">06:30 AM UTC (12:00 PM IST)</span>
+            </div>
+            <div className="gcs-path-card" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div>
+                <b style={{ fontFamily: "inherit" }}>Expressive WhatsApp Jitter Dispatch</b>
+                <p style={{ margin: 0 }}>Anti-ban rate-limiting queue (49 msgs/day hard cap with 4-12 min jitter).</p>
+              </div>
+              <span className="badge-pill">09:00 AM UTC (02:30 PM IST)</span>
+            </div>
+          </div>
+        </div>
+        <div className="modal-foot">
+          <button className="secondary-button" onClick={triggerGcsSync} disabled={syncing}>
+            <UploadCloud size={15} /> {syncing ? "Syncing..." : "Sync GCS Now"}
+          </button>
+          <button className="primary-button" onClick={triggerSchedulerSweep} disabled={syncing}>
+            <RefreshCw size={15} /> {syncing ? "Running..." : "Run Scheduler Sweep"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Overview({ config, onNavigate, onNotice, health, setHealth }) {
   const [stats, setStats] = useState(null);
   const [contacts, setContacts] = useState([]);
-  const refresh = async () => { try { const [nextStats, nextContacts, nextHealth] = await Promise.all([request("/contacts/stats"), request("/contacts?q=") , request("/health")]); setStats(nextStats); setContacts(nextContacts.slice(0, 5)); setHealth(nextHealth); } catch (error) { onNotice({ type: "error", text: error.message }); } };
-  useEffect(() => { refresh(); }, []);
-  return <div className="content"><div className="welcome-row"><div><div className="section-kicker">MONDAY, SEPTEMBER 14, 2026</div><h2>Pipeline at a glance</h2><p className="muted">A quiet view of what needs your attention next.</p></div><button className="primary-button" onClick={() => onNavigate("contacts")}><Plus size={17} /> Add contact</button></div><HowItWorks stats={stats} /><div className="metric-grid"><Metric label="Total contacts" value={stats?.total ?? "--"} detail="across your workspace" icon={Users} /><Metric label="Ready to reach" value={stats ? Object.values(stats.by_intent || {}).reduce((sum, value) => sum + value, 0) : "--"} detail="classified signals" icon={Sparkles} accent /><Metric label="API status" value={health?.status === "healthy" ? "Live" : "--"} detail={health?.database === "ok" ? "database connected" : "checking services"} icon={Activity} /></div><div className="two-column"><section className="panel"><div className="panel-heading"><div><div className="section-kicker">RECENTLY ADDED</div><h3>Latest contacts</h3></div><button className="text-button" onClick={() => onNavigate("contacts")}>View all <ArrowUpRight size={15} /></button></div><ContactRows contacts={contacts} /></section><section className="panel signal-panel"><div className="panel-heading"><div><div className="section-kicker">SYSTEM PULSE</div><h3>Connected services</h3></div><button className="icon-button" onClick={refresh} aria-label="Refresh services"><RefreshCw size={17} /></button></div><Service status={health?.database === "ok"} icon={Database} label="PostgreSQL / SQLite" value={health?.database === "ok" ? "Connected" : "Degraded"} /><Service status={health?.gcs_available} icon={UploadCloud} label="Google Cloud Storage" value={health?.gcs_available ? "Available" : "Optional"} /><Service status={health?.google_signin_configured} icon={ShieldCheck} label="Google Sign-In" value={health?.google_signin_configured ? "Configured" : "Not configured"} /></section></div><div className="two-column"><TallySalesPanel onNotice={onNotice} compact /><InstoreSummaryCard onNotice={onNotice} /></div><GcsUiAssetsPanel enabled={Boolean(config?.ui_assets_enabled)} onNotice={onNotice} /><SecurityTrust /></div>;
+  const [summary, setSummary] = useState(null);
+  const [showSyncModal, setShowSyncModal] = useState(false);
+
+  const refresh = async () => {
+    try {
+      const [nextStats, nextContacts, nextHealth, nextSummary] = await Promise.all([
+        request("/contacts/stats"),
+        request("/contacts?q="),
+        request("/health"),
+        request("/dashboard/summary").catch(() => null),
+      ]);
+      setStats(nextStats);
+      setContacts(nextContacts.slice(0, 5));
+      setHealth(nextHealth);
+      setSummary(nextSummary);
+    } catch (error) {
+      onNotice({ type: "error", text: error.message });
+    }
+  };
+
+  useEffect(() => {
+    refresh();
+  }, []);
+
+  return (
+    <div className="content">
+      <div className="welcome-row">
+        <div>
+          <div className="section-kicker">MONDAY, SEPTEMBER 14, 2026</div>
+          <h2>Pipeline at a glance</h2>
+          <p className="muted">A quiet, focused view of what needs your attention next.</p>
+        </div>
+        <div className="button-row">
+          <button className="secondary-button" onClick={() => setShowSyncModal(true)}>
+            <Database size={15} /> Sync &amp; Schedules
+          </button>
+          <button className="primary-button" onClick={() => onNavigate("contacts")}>
+            <Plus size={17} /> Add contact
+          </button>
+        </div>
+      </div>
+
+      <CriticalAlertsBar
+        notifications={summary?.critical_chat_notifications}
+        onNavigate={onNavigate}
+      />
+
+      <StoryPointsHub
+        fieldHub={summary?.field_hub}
+        onNavigate={onNavigate}
+      />
+
+      <HowItWorks stats={stats} onNavigate={onNavigate} />
+
+      <div className="metric-grid">
+        <Metric label="Total contacts" value={stats?.total ?? "--"} detail="across master workspace" icon={Users} />
+        <Metric
+          label="Ready to reach"
+          value={stats ? Object.values(stats.by_intent || {}).reduce((sum, value) => sum + value, 0) : "--"}
+          detail="classified signals"
+          icon={Sparkles}
+          accent
+        />
+        <Metric
+          label="API status"
+          value={health?.status === "healthy" ? "Live" : "--"}
+          detail={health?.database === "ok" ? "database connected" : "checking services"}
+          icon={Activity}
+        />
+      </div>
+
+      <div className="two-column">
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">RECENTLY ADDED</div>
+              <h3>Latest contacts</h3>
+            </div>
+            <button className="text-button" onClick={() => onNavigate("contacts")}>
+              View all <ArrowUpRight size={15} />
+            </button>
+          </div>
+          <ContactRows contacts={contacts} />
+        </section>
+        <section className="panel signal-panel">
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">SYSTEM PULSE</div>
+              <h3>Connected services</h3>
+            </div>
+            <div style={{ display: "flex", gap: 6 }}>
+              <button className="icon-button" onClick={() => setShowSyncModal(true)} title="View GCS and Schedule details" aria-label="GCS details">
+                <Database size={17} />
+              </button>
+              <button className="icon-button" onClick={refresh} aria-label="Refresh services">
+                <RefreshCw size={17} />
+              </button>
+            </div>
+          </div>
+          <Service status={health?.database === "ok"} icon={Database} label="PostgreSQL / SQLite" value={health?.database === "ok" ? "Connected" : "Degraded"} />
+          <Service status={health?.gcs_available} icon={UploadCloud} label="Google Cloud Storage" value={health?.gcs_available ? "Available (sales-crm / datahub)" : "Optional"} />
+          <Service status={health?.google_signin_configured} icon={ShieldCheck} label="Google Sign-In" value={health?.google_signin_configured ? "Configured (ai.solutions@kalisoftai.in)" : "Not configured"} />
+        </section>
+      </div>
+
+      <div className="two-column">
+        <TallySalesPanel onNotice={onNotice} compact />
+        <InstoreSummaryCard onNotice={onNotice} />
+      </div>
+
+      <GcsUiAssetsPanel enabled={Boolean(config?.ui_assets_enabled)} onNotice={onNotice} />
+      <SecurityTrust />
+
+      <SyncDetailsModal
+        open={showSyncModal}
+        onClose={() => setShowSyncModal(false)}
+        summary={summary}
+        onNotice={onNotice}
+      />
+    </div>
+  );
 }
 
 function Metric({ label, value, detail, icon: Icon, accent }) { return <div className={`metric ${accent ? "accent" : ""}`}><div className="metric-icon"><Icon size={18} /></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-detail">{detail}</div></div>; }
@@ -1431,52 +1739,103 @@ function FieldDesk({ onNotice, user, onNavigate }) {
   const [recSupported, setRecSupported] = useState(true);
   const [busy, setBusy] = useState(false);
   const [visits, setVisits] = useState([]);
+  const [activeView, setActiveView] = useState("voice");
   const recogRef = React.useRef(null);
 
   const load = async () => {
-    try { const [tm, vs] = await Promise.all([request("/team/messages?limit=40"), request("/visits?limit=20").catch(()=>[])]); setTeam(tm); setVisits(Array.isArray(vs)?vs:[]); }
-    catch (error) { onNotice({ type: "error", text: error.message }); }
+    try {
+      const [tm, vs] = await Promise.all([
+        request("/team/messages?limit=40"),
+        request("/visits?limit=20").catch(() => []),
+      ]);
+      setTeam(tm);
+      setVisits(Array.isArray(vs) ? vs : []);
+    } catch (error) {
+      onNotice({ type: "error", text: error.message });
+    }
   };
-  const syncVisits = async () => { try { const r = await request("/visits/samples", { method: "POST" }); onNotice({ type: "success", text: `Sample tracker records loaded: ${r.created} new, ${r.existing} existing.` }); load(); } catch (e) { onNotice({ type: "error", text: e.message }); } };
-  useEffect(() => { load(); }, []);
+  const syncVisits = async () => {
+    try {
+      const r = await request("/visits/samples", { method: "POST" });
+      onNotice({
+        type: "success",
+        text: `Sample tracker records loaded: ${r.created} new, ${r.existing} existing.`,
+      });
+      load();
+    } catch (e) {
+      onNotice({ type: "error", text: e.message });
+    }
+  };
+  useEffect(() => {
+    load();
+  }, []);
 
   const startVoice = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { setRecSupported(false); onNotice({ type: "error", text: "Speech-to-text not supported in this browser — type the update instead." }); return; }
+    if (!SR) {
+      setRecSupported(false);
+      onNotice({
+        type: "error",
+        text: "Speech-to-text not supported in this browser — type the update instead.",
+      });
+      return;
+    }
     const recog = new SR();
-    recog.lang = "en-IN"; recog.interimResults = true; recog.continuous = true;
+    recog.lang = "en-IN";
+    recog.interimResults = true;
+    recog.continuous = true;
     recog.onresult = (event) => {
       let text = "";
       for (const result of event.results) text += result[0].transcript + " ";
       setNote(text.trim());
     };
-    recog.onerror = () => { setRecording(false); };
+    recog.onerror = () => {
+      setRecording(false);
+    };
     recog.onend = () => setRecording(false);
     recogRef.current = recog;
     recog.start();
     setRecording(true);
   };
-  const stopVoice = () => { recogRef.current?.stop(); setRecording(false); };
+  const stopVoice = () => {
+    recogRef.current?.stop();
+    setRecording(false);
+  };
 
   const submit = async (event) => {
     event.preventDefault();
     if (!note.trim()) return;
     setBusy(true);
     try {
-      await request("/team/messages", { method: "POST", body: JSON.stringify({ kind: "field_update", body: note.trim(), meta: { source: "field_desk", via: recording ? "voice" : "voice-or-text" } }) });
+      await request("/team/messages", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "field_update",
+          body: note.trim(),
+          meta: { source: "field_desk", via: recording ? "voice" : "voice-or-text" },
+        }),
+      });
       setNote("");
       onNotice({ type: "success", text: "Field update sent for approval." });
       load();
-    } catch (error) { onNotice({ type: "error", text: error.message }); }
-    finally { setBusy(false); }
+    } catch (error) {
+      onNotice({ type: "error", text: error.message });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const review = async (id, decision) => {
     try {
-      await request(`/team/messages/${id}/review`, { method: "POST", body: JSON.stringify({ decision }) });
+      await request(`/team/messages/${id}/review`, {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      });
       onNotice({ type: "success", text: `Update ${decision}.` });
       load();
-    } catch (error) { onNotice({ type: "error", text: error.message }); }
+    } catch (error) {
+      onNotice({ type: "error", text: error.message });
+    }
   };
 
   const isField = (user?.email || "").startsWith("field@");
@@ -1486,65 +1845,212 @@ function FieldDesk({ onNotice, user, onNavigate }) {
   return (
     <div className="content dash">
       <div className="page-heading">
-        <div><div className="section-kicker">FIELD → SALES · VOICE ENABLED</div>
+        <div>
+          <div className="section-kicker">FIELD → SALES · VOICE ENABLED</div>
           <h2>Field desk</h2>
-          <p className="muted">Record a voice update from the field — it converts to text, then a sales executive approves or rejects it before it reaches the team.</p>
+          <p className="muted">
+            Record voice notes or review industrial plant visit milestones across Chakan, Supa &amp; Ranjangaon.
+          </p>
         </div>
-        <div className="button-row"><button className="secondary-button" onClick={() => onNavigate?.("visits")}><MapPin size={15} /> Company history</button><button className="secondary-button" onClick={syncVisits} title="Inserts the built-in sample visit records (no live tracker connection)"><RefreshCw size={15} /> Load sample visits</button><button className="secondary-button" onClick={() => onNavigate?.("erp")}><Calculator size={15} /> Rate calculator</button><button className="secondary-button" onClick={load}><RefreshCw size={15} /> Refresh</button></div>
+        <div className="button-row">
+          <button className="secondary-button" onClick={() => onNavigate?.("visits")}>
+            <MapPin size={15} /> Company history
+          </button>
+          <button className="secondary-button" onClick={syncVisits} title="Inserts sample visit records">
+            <RefreshCw size={15} /> Load sample visits
+          </button>
+          <button className="secondary-button" onClick={load}>
+            <RefreshCw size={15} /> Refresh
+          </button>
+        </div>
       </div>
 
-      <div className="two-column">
-        <section className="panel">
-          <div className="panel-heading"><div><div className="section-kicker">NEW FIELD UPDATE</div><h3>Voice note → text</h3></div><Mic size={19} className="muted" /></div>
-          <form onSubmit={submit}>
-            <div className="voice-recorder">
-              <button type="button" className={`record-button ${recording ? "recording" : ""}`} onClick={recording ? stopVoice : startVoice}>
-                {recording ? <Square size={20} /> : <Mic size={20} />}
-              </button>
+      <div style={{ display: "flex", gap: 8, marginBottom: 14 }}>
+        <button
+          className={activeView === "voice" ? "primary-button" : "secondary-button"}
+          onClick={() => setActiveView("voice")}
+          style={{ flex: 1, minHeight: 38 }}
+        >
+          <Mic size={15} /> Voice Intake &amp; Approvals ({pending.length})
+        </button>
+        <button
+          className={activeView === "visits" ? "primary-button" : "secondary-button"}
+          onClick={() => setActiveView("visits")}
+          style={{ flex: 1, minHeight: 38 }}
+        >
+          <MapPin size={15} /> Plant Visits Tracker ({visits.length})
+        </button>
+      </div>
+
+      {activeView === "voice" ? (
+        <div className="two-column">
+          <section className="panel">
+            <div className="panel-heading">
               <div>
-                <b>{recording ? "Listening... speak now" : "Tap to record"}</b>
-                <p className="muted">{recSupported ? "Speech converts to text below — edit before sending." : "Browser speech-to-text unavailable — type below."}</p>
+                <div className="section-kicker">NEW FIELD UPDATE</div>
+                <h3>Voice note → text</h3>
               </div>
+              <Mic size={19} className="muted" />
             </div>
-            <textarea className="voice-text" rows={5} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. Visited Mahindra Accelo, Supa — met SCM head, they need 2,000 kg HDPE rolls by next Friday..." />
-            <div className="button-row">
-              <button className="primary-button" disabled={busy || !note.trim()}><Send size={15} /> Send for approval</button>
-              <button type="button" className="secondary-button" onClick={() => setNote("")}>Clear</button>
-            </div>
-          </form>
-
-          <div className="panel-heading" style={{ marginTop: 22 }}><div><div className="section-kicker">REVIEW QUEUE · TWO-OPTION</div><h3>Pending approval ({pending.length})</h3></div><ShieldCheck size={19} className="muted" /></div>
-          {pending.map((m) => (
-            <div className="review-card" key={m.id}>
-              <div className="chat-head"><b>{m.author_name}</b><small>{String(m.created_at).slice(5, 16)}</small></div>
-              <p>{m.body}</p>
-              {m.meta?.transcript && <small className="chat-transcript">🎙 {m.meta.transcript.slice(0, 200)}</small>}
-              <div className="button-row" style={{ marginTop: 10 }}>
-                <button className="primary-button" onClick={() => review(m.id, "approved")}><Check size={15} /> Approve</button>
-                <button className="secondary-button danger-button" onClick={() => review(m.id, "rejected")}><X size={15} /> Reject</button>
+            <form onSubmit={submit}>
+              <div className="voice-recorder">
+                <button
+                  type="button"
+                  className={`record-button ${recording ? "recording" : ""}`}
+                  onClick={recording ? stopVoice : startVoice}
+                >
+                  {recording ? <Square size={20} /> : <Mic size={20} />}
+                </button>
+                <div>
+                  <b>{recording ? "Listening... speak now" : "Tap to record"}</b>
+                  <p className="muted">
+                    {recSupported
+                      ? "Speech converts to text below — edit before sending."
+                      : "Browser speech-to-text unavailable — type below."}
+                  </p>
+                </div>
               </div>
-            </div>
-          ))}
-          {!pending.length && <div className="empty-state"><Check size={22} /><p>Queue is clear.</p><small>{isField ? "Your updates will appear here until approved." : "New field updates land here for your review."}</small></div>}
-        </section>
+              <textarea
+                className="voice-text"
+                rows={5}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="e.g. Visited Mahindra Accelo, Supa — met SCM head, they need 2,000 kg HDPE rolls by next Friday..."
+              />
+              <div className="button-row">
+                <button className="primary-button" disabled={busy || !note.trim()}>
+                  <Send size={15} /> Send for approval
+                </button>
+                <button type="button" className="secondary-button" onClick={() => setNote("")}>
+                  Clear
+                </button>
+              </div>
+            </form>
 
-        <section className="panel">
-          <div className="panel-heading"><div><div className="section-kicker">TEAM FEED</div><h3>Reviewed updates</h3></div><Users size={19} className="muted" /></div>
-          <div className="chat-thread">
-            {reviewed.map((m) => (
-              <div className={`chat-row kind-${m.kind}`} key={m.id}>
-                <span className="contact-avatar small">{(m.author_name || "?")[0].toUpperCase()}</span>
-                <div className="chat-main">
-                  <div className="chat-head"><b>{m.author_name}</b><small>{String(m.created_at).slice(5, 16)}</small><span className={`status-pill ${m.status}`}>{m.status}</span></div>
-                  <p>{m.body}</p>
-                  {m.reviewed_by && <small className="muted">reviewed by {m.reviewed_by}</small>}
+            <div className="panel-heading" style={{ marginTop: 22 }}>
+              <div>
+                <div className="section-kicker">REVIEW QUEUE · TWO-OPTION</div>
+                <h3>Pending approval ({pending.length})</h3>
+              </div>
+              <ShieldCheck size={19} className="muted" />
+            </div>
+            {pending.map((m) => (
+              <div className="review-card" key={m.id}>
+                <div className="chat-head">
+                  <b>{m.author_name}</b>
+                  <small>{String(m.created_at).slice(5, 16)}</small>
+                </div>
+                <p>{m.body}</p>
+                {m.meta?.transcript && <small className="chat-transcript">🎙 {m.meta.transcript.slice(0, 200)}</small>}
+                <div className="button-row" style={{ marginTop: 10 }}>
+                  <button className="primary-button" onClick={() => review(m.id, "approved")}>
+                    <Check size={15} /> Approve
+                  </button>
+                  <button className="secondary-button danger-button" onClick={() => review(m.id, "rejected")}>
+                    <X size={15} /> Reject
+                  </button>
                 </div>
               </div>
             ))}
-            {!reviewed.length && <div className="empty-state"><Users size={22} /><p>Nothing reviewed yet.</p></div>}
+            {!pending.length && (
+              <div className="empty-state">
+                <Check size={22} />
+                <p>Queue is clear.</p>
+                <small>
+                  {isField ? "Your updates will appear here until approved." : "New field updates land here for your review."}
+                </small>
+              </div>
+            )}
+          </section>
+
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <div className="section-kicker">TEAM FEED</div>
+                <h3>Reviewed updates</h3>
+              </div>
+              <Users size={19} className="muted" />
+            </div>
+            <div className="chat-thread">
+              {reviewed.map((m) => (
+                <div className={`chat-row kind-${m.kind}`} key={m.id}>
+                  <span className="contact-avatar small">{(m.author_name || "?")[0].toUpperCase()}</span>
+                  <div className="chat-main">
+                    <div className="chat-head">
+                      <b>{m.author_name}</b>
+                      <small>{String(m.created_at).slice(5, 16)}</small>
+                      <span className={`status-pill ${m.status}`}>{m.status}</span>
+                    </div>
+                    <p>{m.body}</p>
+                    {m.reviewed_by && <small className="muted">reviewed by {m.reviewed_by}</small>}
+                  </div>
+                </div>
+              ))}
+              {!reviewed.length && (
+                <div className="empty-state">
+                  <Users size={22} />
+                  <p>Nothing reviewed yet.</p>
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : (
+        <section className="panel">
+          <div className="panel-heading">
+            <div>
+              <div className="section-kicker">INDUSTRIAL PLANT VISITS (4,000+ MILESTONE)</div>
+              <h3>Recent Field Visits</h3>
+            </div>
+            <button className="secondary-button" onClick={syncVisits}>
+              <RefreshCw size={14} /> Load sample visits
+            </button>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Company</th>
+                  <th>Contact</th>
+                  <th>Purpose</th>
+                  <th>Outcome</th>
+                  <th>Location</th>
+                  <th>Follow-up</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visits.map((v) => (
+                  <tr key={v.id}>
+                    <td><small>{v.visit_date || "-"}</small></td>
+                    <td>
+                      <b>{v.company}</b>
+                      <br />
+                      <small className="muted">{v.sales_person || ""}</small>
+                    </td>
+                    <td>
+                      <small>{v.meet_person || v.contact_name || "-"}</small>
+                      <br />
+                      <small>{v.contact_phone || "-"}</small>
+                    </td>
+                    <td><small>{v.purpose || "-"}</small></td>
+                    <td><small>{v.outcome || "-"}</small></td>
+                    <td><small>{(v.meet_home_location || v.map_location || "-").slice(0, 35)}</small></td>
+                    <td><small>{v.follow_up_date || "-"}</small></td>
+                  </tr>
+                ))}
+                {!visits.length && (
+                  <tr>
+                    <td colSpan={7}>
+                      <small className="muted">No visit records found. Click Load sample visits.</small>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </section>
-      </div>
+      )}
     </div>
   );
 }
