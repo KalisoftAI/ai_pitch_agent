@@ -683,6 +683,30 @@ class CompanyVisit(Base):
     )
 
 
+class SalesGoal(Base):
+    """A performance goal / target for field sales executives."""
+
+    __tablename__ = "sales_goals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    sales_person: Mapped[str] = mapped_column(String(255), index=True, default="")
+    title: Mapped[str] = mapped_column(String(255), default="")
+    metric_type: Mapped[str] = mapped_column(String(64), index=True, default="visits")
+    target_value: Mapped[float] = mapped_column(Float, default=0.0)
+    current_value: Mapped[float] = mapped_column(Float, default=0.0)
+    unit: Mapped[str] = mapped_column(String(32), default="visits")
+    period: Mapped[str] = mapped_column(String(32), default="monthly")
+    start_date: Mapped[str] = mapped_column(String(10), default="")
+    end_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(32), default="in_progress")
+    notes: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class SocialMetric(Base):
     """A platform metric snapshot (real API value or an explicit sync status)."""
 
@@ -968,3 +992,5 @@ class StudioRefinement(Base):
     gcs_uri: Mapped[str] = mapped_column(String(512), default="")
     created_by: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+

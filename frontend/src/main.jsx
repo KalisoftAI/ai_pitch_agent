@@ -5,7 +5,7 @@ import {
   CircleAlert, Clock, Database, FileText, Link2, LogOut, Mail, MapPin, Menu, MessageSquarePlus, Mic, Plus, RefreshCw,
   ScanLine, Search, Send, Settings2, ShieldCheck, Sparkles, Square, Star, Trash2, UploadCloud, Users, Video, X,
 } from "lucide-react";
-import { GcsUiAssetsPanel, InstoreSummaryCard, KnowledgeGraphReview, MarketingCompanies, MarketingData, SalesBi, SalesOpsStudio, TallySalesPanel } from "./features.jsx";
+import { FieldSalesTracker, GcsUiAssetsPanel, InstoreSummaryCard, KnowledgeGraphReview, MarketingCompanies, MarketingData, SalesBi, SalesOpsStudio, TallySalesPanel } from "./features.jsx";
 import { KALIKA_LOGO, KALISOFT_LOGO } from "./branding.js";
 import "./styles.css";
 
@@ -94,6 +94,7 @@ function App() {
           {config.knowledge_graph_review_enabled && <NavItem icon={Link2} label="Graph review" active={tab === "graph-review"} onClick={() => { setTab("graph-review"); setMobileNav(false); }} />}
           <NavItem icon={Users} label="Contacts" active={tab === "contacts"} onClick={() => { setTab("contacts"); setMobileNav(false); }} />
           <NavItem icon={Mic} label="Field desk" active={tab === "field"} onClick={() => { setTab("field"); setMobileNav(false); }} />
+          <NavItem icon={MapPin} label="Field Tracker" active={tab === "visits"} onClick={() => { setTab("visits"); setMobileNav(false); }} />
           <NavItem icon={Mail} label="Email connections" active={tab === "email"} onClick={() => { setTab("email"); setMobileNav(false); }} />
           <NavItem icon={Clock} label="Scheduler" active={tab === "scheduler"} onClick={() => { setTab("scheduler"); setMobileNav(false); }} />
           <NavItem icon={BarChart3} label="KPIs" active={tab === "kpis"} onClick={() => { setTab("kpis"); setMobileNav(false); }} />
@@ -120,7 +121,7 @@ function App() {
         {tab === "kpis" && <Kpis onNotice={setNotice} />}
         {tab === "feedback" && <Feedback onNotice={setNotice} />}
         {tab === "field" && <FieldDesk onNotice={setNotice} user={user} onNavigate={setTab} />}
-        {tab === "visits" && <Visits onNotice={setNotice} />}
+        {tab === "visits" && <FieldSalesTracker onNotice={setNotice} user={user} />}
         {tab === "uat" && config.knowledge_graph_review_enabled && <UatOps onNotice={setNotice} />}
       </main>
       {tour && <Walkthrough onClose={() => setTour(false)} />}
