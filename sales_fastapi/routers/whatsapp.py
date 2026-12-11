@@ -38,8 +38,20 @@ def whatsapp_status(
     return {
         "enabled": settings.WHATSAPP_ENABLED,
         "gateway_url": gateway.base_url,
+        "provider": gateway.active_provider,
+        "daily_cap": min(49, max(1, int(settings.WHATSAPP_DAILY_CAP or 49))),
         "queued": db.query(WhatsAppMessage).filter(WhatsAppMessage.user_id == user.id).count(),
         "gateway": gateway.health(),
+    }
+
+
+@router.get("/qr")
+def whatsapp_qr(user: User = Depends(get_current_user)):
+    gateway = WechatyGateway()
+    return {
+        "enabled": settings.WHATSAPP_ENABLED,
+        "daily_cap": min(49, max(1, int(settings.WHATSAPP_DAILY_CAP or 49))),
+        **gateway.qr(),
     }
 
 
@@ -70,7 +82,10 @@ def send_message(
 
     gateway = WechatyGateway()
     try:
-        result = gateway.send_text(payload.to, payload.text)
+        if payload.image_url:
+            result = gateway.send_image(payload.to, payload.text, payload.image_url)
+        else:
+            result = gateway.send_text(payload.to, payload.text)
     except Exception as exc:  # noqa: BLE001 - surfaced as 502
         raise HTTPException(status_code=502, detail=f"Wechaty gateway error: {exc}") from exc
 

@@ -236,6 +236,7 @@ class WhatsAppSendIn(BaseModel):
 class WhatsAppSendRequest(BaseModel):
     to: str = Field(..., min_length=1, max_length=128)
     text: str = Field(..., min_length=1, max_length=4096)
+    image_url: str = Field(default="", max_length=1024)
 
 
 class WhatsAppSendResponse(BaseModel):

@@ -53,6 +53,11 @@ STANDARD_TASKS: List[Dict[str, Any]] = [
         "description": "Queue follow-up WhatsApp reminders",
     },
     {
+        "name": "weekly_whatsapp_outreach",
+        "cron": "0 10 * * 1",
+        "description": "Monday 10:00: prepare weekly 49-recipient WhatsApp outreach batch from GCS contacts & sample-whatsapp-msg",
+    },
+    {
         "name": "events_whatsapp_due",
         "cron": "*/15 * * * *",
         "description": "Dispatch queued event WhatsApp messages whose schedule time has passed",

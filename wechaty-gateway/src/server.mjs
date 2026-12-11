@@ -98,8 +98,13 @@ export function createGateway(overrides = {}) {
         return sendJson(res, 401, { detail: "invalid gateway token" });
       }
       if (route === "GET /qr") {
-        if (!transport.qr) return sendJson(res, 404, { detail: "no QR available" });
-        return sendJson(res, 200, { qr: transport.qr, status: transport.statusText });
+        if (!transport.qr) return sendJson(res, 404, { detail: "no QR available", status: transport.statusText });
+        return sendJson(res, 200, {
+          qr: transport.qr,
+          status: transport.statusText,
+          mode: transport.mode,
+          logged_in: Boolean(transport.loggedIn),
+        });
       }
       if (route === "GET /messages") {
         return sendJson(res, 200, { count: messages.length, messages });
@@ -107,7 +112,8 @@ export function createGateway(overrides = {}) {
       if (route === "POST /send") {
         const body = JSON.parse((await readBody(req, config.maxBodyBytes)).toString("utf8") || "{}");
         if (!body.to || !body.text) return sendJson(res, 400, { detail: "'to' and 'text' are required" });
-        const result = await transport.send(body.to, body.text);
+        const imageUrl = body.image_url || body.imageUrl || "";
+        const result = await transport.send(body.to, body.text, imageUrl);
         messages.push({ direction: "outbound", ...result });
         if (messages.length > config.maxMessages) messages.shift();
         return sendJson(res, 200, { ok: true, ...result });

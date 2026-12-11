@@ -108,24 +108,35 @@ def _safe(row: tuple, idx: int) -> Any:
 def _parse_workbook(raw: bytes) -> list[dict[str, Any]]:
     """Parse the marketing workbook into a flat list of company rows.
 
-    The workbook has three company sheets with slightly different column
-    layouts. Sheet3 is a daily-calling log and is skipped.
+    Supports both the legacy 3-sheet workbook and the expanded 9-sheet
+    ``marketing_list_kalika-12-6.xlsx`` workbook. ``Sheet3`` (daily calling log)
+    is skipped.
     """
     from openpyxl import load_workbook
 
     workbook = load_workbook(filename=BytesIO(raw), read_only=True, data_only=True)
     sheet_map = {name.lower(): name for name in workbook.sheetnames}
+    sheet_map_stripped = {name.strip().lower(): name for name in workbook.sheetnames}
 
     out: list[dict[str, Any]] = []
 
-    for sheet_key, mapper in (
+    mappers = (
         ("removed duplicates - mail list", _map_mail_list),
         ("main list ", _map_main_list),
+        ("main list", _map_main_list),
+        ("new_list", _map_sheet1),
+        ("purchase_manager_list", _map_purchase_manager_list),
+        ("sheet9", _map_sheet9),
+        ("south-region", _map_south_region),
+        ("international contacts", _map_international_contacts),
         ("sheet1", _map_sheet1),
-    ):
-        sheet_name = sheet_map.get(sheet_key)
-        if not sheet_name:
+    )
+    seen_sheets: set[str] = set()
+    for sheet_key, mapper in mappers:
+        sheet_name = sheet_map.get(sheet_key) or sheet_map_stripped.get(sheet_key.strip())
+        if not sheet_name or sheet_name in seen_sheets:
             continue
+        seen_sheets.add(sheet_name)
         sheet = workbook[sheet_name]
         row_iter = sheet.iter_rows(values_only=True)
         try:
@@ -236,6 +247,86 @@ def _map_sheet1(headers: list[str], row: tuple) -> dict[str, Any] | None:
         "category": category or requirements,
         "call_status": call_status,
         "requirements": requirements if requirements != category else "",
+    }
+
+
+def _map_purchase_manager_list(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    company = _cell(_safe(row, _index(headers, "company name", "company")))
+    if not company:
+        return None
+    contact_name = _cell(_safe(row, _index(headers, "purchse manager", "purchase manager", "contact")))
+    phone = _cell(_safe(row, _index(headers, "contact no", "contact no.", "phone")))
+    location_or_email = _cell(_safe(row, _index(headers, "location", "email")))
+    email = location_or_email if "@" in location_or_email else ""
+    req = "" if email else location_or_email
+    return {
+        "company": company,
+        "contact_name": contact_name,
+        "phone": phone,
+        "email": email,
+        "category": "Purchase Manager",
+        "call_status": "",
+        "requirements": f"Location: {req}" if req else "",
+    }
+
+
+def _map_sheet9(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    company = _cell(_safe(row, _index(headers, "company name", "company name ", "name")))
+    phone = _cell(_safe(row, _index(headers, "contact no.", "contact no. ", "phone")))
+    if not company:
+        return None
+    return {
+        "company": company,
+        "contact_name": "",
+        "phone": phone,
+        "email": "",
+        "category": "Sheet9",
+        "call_status": "",
+        "requirements": "",
+    }
+
+
+def _map_south_region(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    company = _cell(_safe(row, _index(headers, "company", "company name")))
+    if not company:
+        return None
+    state = _cell(_safe(row, _index(headers, "state")))
+    industry = _cell(_safe(row, _index(headers, "industry")))
+    priority = _cell(_safe(row, _index(headers, "stretch-film prospect priority")))
+    contact = _cell(_safe(row, _index(headers, "public contact")))
+    note = _cell(_safe(row, _index(headers, "contact note")))
+    email = contact if "@" in contact else ""
+    phone = "" if email else contact
+    req_parts = [p for p in [state, f"Priority: {priority}" if priority else "", note] if p]
+    return {
+        "company": company,
+        "contact_name": "",
+        "phone": phone,
+        "email": email,
+        "category": industry or "South Region",
+        "call_status": "",
+        "requirements": " | ".join(req_parts),
+    }
+
+
+def _map_international_contacts(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    company = _cell(_safe(row, _index(headers, "company name", "company")))
+    if not company:
+        return None
+    email = _cell(_safe(row, _index(headers, "email id to send", "email")))
+    if "no verified" in email.lower():
+        email = ""
+    phone = _cell(_safe(row, _index(headers, "phone")))
+    if phone.startswith("#"):
+        phone = ""
+    return {
+        "company": company,
+        "contact_name": "",
+        "phone": phone,
+        "email": email,
+        "category": "International",
+        "call_status": _cell(_safe(row, _index(headers, "call"))),
+        "requirements": "",
     }
 
 
@@ -931,17 +1022,19 @@ def marketing_source_info(user: User = Depends(get_current_user)):
 def sync_marketing_companies(
     source: str = Query(default="all"),
     path: str = Query(default=""),
+    bucket: str = Query(default=""),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Sync the latest marketing workbook and/or customers CSV from GCS.
 
-    Pass ``path`` to override the default workbook object key with your own
-    upload path (e.g. ``sales-contacts/my_updated_list.xlsx``).
+    Pass ``path`` (and optional ``bucket``) to override the default workbook
+    object key (e.g. ``bucket=sales-crm&path=Contacts-metadata/marketing_list_kalika-12-6.xlsx``).
     """
     if source not in {"all", "marketing", "customers"}:
         raise HTTPException(status_code=400, detail="Source must be all, marketing, or customers")
-    gcs = GCSStorage(bucket_name=DEFAULT_BUCKET)
+    target_bucket = (bucket or "").strip() or DEFAULT_BUCKET
+    gcs = GCSStorage(bucket_name=target_bucket)
     if not gcs.available:
         raise HTTPException(status_code=503, detail="GCS is not available")
 
@@ -960,18 +1053,18 @@ def sync_marketing_companies(
     synced_sources: list[str] = []
     per_source: list[tuple[str, list[dict[str, Any]]]] = []
     errors: list[str] = []
-    for path, parser in paths:
-        raw = gcs.download_blob(path)
+    for item_path, parser in paths:
+        raw = gcs.download_blob(item_path)
         if not raw:
-            errors.append(f"Source not found: {path}")
+            errors.append(f"Source not found: {item_path}")
             continue
         try:
             parsed_rows = parser(raw)
             rows.extend(parsed_rows)
-            per_source.append((path.split("/")[-1], parsed_rows))
-            synced_sources.append(path)
+            per_source.append((item_path.split("/")[-1], parsed_rows))
+            synced_sources.append(item_path)
         except Exception as exc:
-            errors.append(f"Parse failed for {path}: {type(exc).__name__}")
+            errors.append(f"Parse failed for {item_path}: {type(exc).__name__}")
     if not synced_sources:
         raise HTTPException(status_code=404, detail="; ".join(errors) or "No GCS sources found")
 
@@ -999,7 +1092,7 @@ def sync_marketing_companies(
         "updated": updated,
         "skipped": skipped,
         "rows_parsed": len(rows),
-        "sources": [f"gs://{DEFAULT_BUCKET}/{path}" for path in synced_sources],
+        "sources": [f"gs://{target_bucket}/{item_path}" for item_path in synced_sources],
         "warnings": errors,
     }
 

@@ -109,3 +109,21 @@ test("messages endpoint returns recent activity", async () => {
     assert.equal(body.messages.at(-1).direction, "outbound");
   });
 });
+
+test("send forwards optional image_url attachment", async () => {
+  await withGateway({}, async ({ base }) => {
+    const res = await fetch(`${base}/send`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-gateway-token": "test-token" },
+      body: JSON.stringify({
+        to: "919876543210",
+        text: "Check our stretch film poster",
+        image_url: "https://example.test/poster.png",
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.image_url, "https://example.test/poster.png");
+  });
+});

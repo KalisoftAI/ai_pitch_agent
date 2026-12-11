@@ -33,6 +33,20 @@ from ..models import (
 from ..pipeline_templates import CATALOGUE_LINK, PROFILE_LINK
 from ..security import get_current_user, require_admin
 from ..wechaty import WechatyGateway, verify_webhook_signature
+from ..whatsapp_flow import (
+    DAILY_HARD_CAP,
+    DEFAULT_POST_LINKS,
+    build_intermediate_links_json,
+    build_wa_me_url,
+    build_whatsapp_dashboard_graph,
+    consume_daily_quota,
+    get_daily_quota,
+    load_flow_json,
+    load_gcs_contacts_workbook_bytes,
+    prepare_weekly_batch,
+    primary_wa_phone,
+    sync_sample_templates_to_db,
+)
 
 router = APIRouter(prefix="/outreach-whatsapp", tags=["outreach-whatsapp"])
 
@@ -115,6 +129,8 @@ class PreviewIn(BaseModel):
     rate_ids: list[int] = Field(default_factory=list)
     contact_ids: list[int] = Field(default_factory=list)
     limit: int = Field(default=10, ge=1, le=50)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
 
 
 class RateIn(BaseModel):
@@ -135,7 +151,34 @@ class CampaignIn(BaseModel):
     rate_ids: list[int] = Field(default_factory=list)
     contact_ids: list[int] = Field(default_factory=list)
     segment: str = Field(default="", max_length=64)
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=49, ge=1, le=500)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
+
+
+class WeeklyPrepareIn(BaseModel):
+    template_id: int | None = None
+    contact_ids: list[int] = Field(default_factory=list)
+    segment: str = Field(default="", max_length=64)
+    limit: int = Field(default=49, ge=1, le=49)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
+    include_unapproved: bool = False
+
+
+class FlowJsonIn(BaseModel):
+    use_local_model: bool = True
+    image_url: str = Field(default="", max_length=1024)
+
+
+class SingleSendIn(BaseModel):
+    mode: Literal["gateway", "manual_open"] = "gateway"
+    image_url: str = Field(default="", max_length=1024)
+
+
+class ApproveBatchIn(BaseModel):
+    contact_ids: list[int] = Field(default_factory=list)
+    limit: int = Field(default=49, ge=1, le=49)
 
 
 class EngagementIn(BaseModel):
@@ -157,12 +200,7 @@ def _today() -> str:
 
 
 def _phone(raw: str) -> str:
-    digits = re.sub(r"\D", "", raw or "")
-    if digits.startswith("0"):
-        return ""
-    if len(digits) == 10:
-        digits = "91" + digits
-    return digits if 11 <= len(digits) <= 15 else ""
+    return primary_wa_phone(raw or "")
 
 
 def _company_key(raw: str) -> str:
@@ -236,6 +274,10 @@ def _campaign_out(row: OutreachWhatsAppCampaign) -> dict:
 
 
 def _message_out(row: OutreachWhatsAppMessage) -> dict:
+    links = dict(row.links or {})
+    wa_me_url = links.get("wa_me_url") or (
+        build_wa_me_url(row.phone, row.rendered_body) if row.phone else ""
+    )
     return {
         "id": row.id,
         "campaign_id": row.campaign_id,
@@ -251,7 +293,9 @@ def _message_out(row: OutreachWhatsAppMessage) -> dict:
         "read_at": str(row.read_at) if row.read_at else None,
         "failed_at": str(row.failed_at) if row.failed_at else None,
         "error": row.error,
-        "links": row.links or {},
+        "image_url": links.get("image_url", ""),
+        "wa_me_url": wa_me_url,
+        "links": links,
     }
 
 
@@ -1365,3 +1409,188 @@ def import_sales_data(
         commit=True,
     )
     return {"created": created, "updated": updated, "skipped": skipped, "sources": sources}
+
+
+class GenerateLinksRequest(BaseModel):
+    use_slm: bool = True
+    contacts_limit: int = 50
+
+
+class WeeklyBatchRequest(BaseModel):
+    template_id: int | None = None
+    contact_ids: list[int] | None = None
+    segment: str = ""
+    limit: int = DAILY_HARD_CAP
+    image_url: str = ""
+    post_link: str = ""
+    include_unapproved: bool = False
+
+
+class SendSingleMessageRequest(BaseModel):
+    phone: str
+    message: str
+    image_url: str | None = None
+    channel: Literal["wechaty", "waha", "baileys", "wa_me", "manual"] = "waha"
+
+
+@router.get("/whatsapp-flow/status")
+def get_whatsapp_flow_status(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    quota = get_daily_quota(db)
+    contacts_count = (
+        db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
+    )
+    templates_count = (
+        db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count()
+    )
+    campaigns_count = (
+        db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count()
+    )
+    return {
+        "status": "ready",
+        "quota": quota,
+        "contacts_count": contacts_count,
+        "templates_count": templates_count,
+        "campaigns_count": campaigns_count,
+        "default_post_links": DEFAULT_POST_LINKS,
+        "gcs_config": {
+            "contacts_path": settings.WHATSAPP_GCS_CONTACTS_PATH,
+            "samples_prefix": settings.WHATSAPP_GCS_SAMPLES_PREFIX,
+        },
+        "anti_ban": {
+            "daily_hard_cap": DAILY_HARD_CAP,
+            "min_delay_sec": settings.WHATSAPP_MIN_DELAY_SEC,
+            "max_delay_sec": settings.WHATSAPP_MAX_DELAY_SEC,
+        },
+    }
+
+
+@router.post("/whatsapp-flow/sync-templates")
+def sync_whatsapp_flow_templates(
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    synced = sync_sample_templates_to_db(db, user)
+    return {"status": "success", "synced_templates": len(synced), "templates": synced}
+
+
+@router.post("/whatsapp-flow/generate-links")
+def generate_whatsapp_intermediate_links(
+    payload: GenerateLinksRequest = GenerateLinksRequest(),
+    request: Request = None,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    res = build_intermediate_links_json(
+        db=db,
+        user=user,
+        base_url=base_url,
+        use_local_model=payload.use_slm,
+    )
+    return res
+
+
+@router.get("/whatsapp-flow/weekly-batch")
+def get_or_prepare_weekly_batch(
+    template_id: int | None = Query(None),
+    segment: str = Query(""),
+    limit: int = Query(DAILY_HARD_CAP),
+    image_url: str = Query(""),
+    post_link: str = Query(""),
+    include_unapproved: bool = Query(False),
+    request: Request = None,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    return prepare_weekly_batch(
+        db,
+        user,
+        template_id=template_id,
+        segment=segment,
+        limit=limit,
+        image_url=image_url,
+        post_link=post_link,
+        include_unapproved=include_unapproved,
+        base_url=base_url,
+    )
+
+
+@router.post("/whatsapp-flow/weekly-batch")
+def post_prepare_weekly_batch(
+    payload: WeeklyBatchRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    return prepare_weekly_batch(
+        db,
+        user,
+        template_id=payload.template_id,
+        contact_ids=payload.contact_ids,
+        segment=payload.segment,
+        limit=payload.limit,
+        image_url=payload.image_url,
+        post_link=payload.post_link,
+        include_unapproved=payload.include_unapproved,
+        base_url=base_url,
+    )
+
+
+@router.post("/whatsapp-flow/send-single")
+def send_single_whatsapp_message(
+    payload: SendSingleMessageRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    phone = primary_wa_phone(payload.phone)
+    if not phone:
+        raise HTTPException(status_code=400, detail="Invalid WhatsApp phone number")
+
+    quota = get_daily_quota(db)
+    if quota["remaining"] <= 0 and payload.channel not in ("wa_me", "manual"):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily WhatsApp safety cap reached ({quota['cap']}/day). Use Copy & Open (wa.me) or retry tomorrow.",
+        )
+
+    wa_me_url = build_wa_me_url(phone, payload.message)
+    if payload.channel in ("wa_me", "manual"):
+        return {
+            "status": "assisted_ready",
+            "channel": payload.channel,
+            "phone": phone,
+            "wa_me_url": wa_me_url,
+            "image_url": payload.image_url or "",
+            "message": payload.message,
+        }
+
+    gateway = WechatyGateway()
+    if payload.image_url:
+        result = gateway.send_image(phone, payload.image_url, caption=payload.message)
+    else:
+        result = gateway.send(phone, payload.message)
+
+    if result.get("success"):
+        consume_daily_quota(db, 1)
+
+    return {
+        "status": "dispatched" if result.get("success") else "failed",
+        "result": result,
+        "phone": phone,
+        "wa_me_url": wa_me_url,
+        "quota": get_daily_quota(db),
+    }
+
+
+@router.get("/whatsapp-flow/graph")
+def get_whatsapp_dashboard_graph(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return build_whatsapp_dashboard_graph(db=db, user=user)
+

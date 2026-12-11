@@ -202,3 +202,82 @@ def test_bootstrap_seeds_templates_and_rates(client, auth_headers):
         assert db.query(ProductRate).count() >= 2
     finally:
         db.close()
+
+
+def test_whatsapp_flow_status(client, auth_headers):
+    res = client.get("/api/outreach-whatsapp/whatsapp-flow/status", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "ready"
+    assert data["anti_ban"]["daily_hard_cap"] == 49
+    assert len(data["default_post_links"]) >= 3
+
+
+def test_whatsapp_flow_sync_templates(client, auth_headers):
+    res = client.post("/api/outreach-whatsapp/whatsapp-flow/sync-templates", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "success"
+    assert data["synced_templates"] >= 5
+
+
+def test_whatsapp_flow_generate_links(client, auth_headers):
+    _add_contact()
+    res = client.post(
+        "/api/outreach-whatsapp/whatsapp-flow/generate-links",
+        headers=auth_headers,
+        json={"use_slm": False, "contacts_limit": 5},
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["schema"] == "kalisoftai/whatsapp-flow/v1"
+    assert data["contact_counts"]["total_in_db"] >= 1
+    assert "intermediate_links" in data
+    assert "persona_routing" in data
+
+
+def test_whatsapp_flow_weekly_batch(client, auth_headers):
+    _seed_approved(client, auth_headers)
+    contact_id = _add_contact()
+    res = client.post(
+        "/api/outreach-whatsapp/whatsapp-flow/weekly-batch",
+        headers=auth_headers,
+        json={
+            "contact_ids": [contact_id],
+            "limit": 49,
+            "image_url": "https://example.com/stretch.jpg",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["total"] == 1
+    assert data["image_url"] == "https://example.com/stretch.jpg"
+    assert len(data["messages"]) == 1
+    assert "https://wa.me/91" in data["messages"][0]["wa_me_url"]
+
+
+def test_whatsapp_flow_graph(client, auth_headers):
+    res = client.get("/api/outreach-whatsapp/whatsapp-flow/graph", headers=auth_headers)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["schema"] == "kalisoftai/whatsapp-dashboard-graph/v1"
+    assert len(data["nodes"]) >= 10
+    assert len(data["edges"]) >= 10
+    assert data["stats"]["daily_cap"] == 49
+
+
+def test_whatsapp_flow_send_single_assisted(client, auth_headers):
+    res = client.post(
+        "/api/outreach-whatsapp/whatsapp-flow/send-single",
+        headers=auth_headers,
+        json={
+            "phone": "9405536016",
+            "message": "Hello from Kalika Enterprises",
+            "channel": "wa_me",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "assisted_ready"
+    assert "https://wa.me/919405536016" in data["wa_me_url"]
+

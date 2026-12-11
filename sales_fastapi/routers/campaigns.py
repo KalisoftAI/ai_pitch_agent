@@ -1023,7 +1023,12 @@ def send_campaign(
                 if not settings.WHATSAPP_ENABLED:
                     raise RuntimeError("WhatsApp/WeChat channel is disabled")
 
-                result = gateway.send_text(message.to_address, message.rendered_body)
+                if message.image_url:
+                    result = gateway.send_image(
+                        message.to_address, message.rendered_body, message.image_url
+                    )
+                else:
+                    result = gateway.send_text(message.to_address, message.rendered_body)
 
                 message.status = "sent"
 

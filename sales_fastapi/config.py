@@ -148,8 +148,25 @@ class Settings(BaseSettings):
     # --- WhatsApp ---
     WHATSAPP_API_KEY: str = Field(default="", alias="WHATSAPP_API_KEY")
     WHATSAPP_PHONE_NUMBER_ID: str = Field(default="", alias="WHATSAPP_PHONE_NUMBER_ID")
+    WHATSAPP_TRANSPORT: str = Field(default="auto", alias="WHATSAPP_TRANSPORT")
+    WHATSAPP_DAILY_CAP: int = Field(default=49, alias="WHATSAPP_DAILY_CAP")
+    WHATSAPP_MIN_DELAY_SEC: float = Field(default=8.0, alias="WHATSAPP_MIN_DELAY_SEC")
+    WHATSAPP_MAX_DELAY_SEC: float = Field(default=20.0, alias="WHATSAPP_MAX_DELAY_SEC")
+    WHATSAPP_GCS_CONTACTS_PATH: str = Field(
+        default="Contacts-metadata/marketing_list_kalika-12-6.xlsx",
+        alias="WHATSAPP_GCS_CONTACTS_PATH",
+    )
+    WHATSAPP_GCS_SAMPLES_PREFIX: str = Field(
+        default="kalika_enterprises/sales-metadata/sample-whatsapp-msg/",
+        alias="WHATSAPP_GCS_SAMPLES_PREFIX",
+    )
 
-    # --- Wechaty gateway (WhatsApp/WeChat via Node service) ---
+    # --- WAHA (https://github.com/devlikeapro/waha) ---
+    WAHA_API_URL: str = Field(default="", alias="WAHA_API_URL")
+    WAHA_API_KEY: str = Field(default="", alias="WAHA_API_KEY")
+    WAHA_SESSION: str = Field(default="default", alias="WAHA_SESSION")
+
+    # --- Wechaty / Baileys gateway (WhatsApp/WeChat via Node service) ---
     WHATSAPP_ENABLED: bool = Field(default=False, alias="WHATSAPP_ENABLED")
     WECHATY_GATEWAY_URL: str = Field(default="http://localhost:8788", alias="WECHATY_GATEWAY_URL")
     WECHATY_GATEWAY_TOKEN: str = Field(default="", alias="WECHATY_GATEWAY_TOKEN")

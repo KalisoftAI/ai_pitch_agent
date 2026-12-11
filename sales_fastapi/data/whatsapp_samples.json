@@ -1,0 +1,164 @@
+{
+  "post_links": [
+    {
+      "key": "post_a",
+      "label": "Post A",
+      "url": "https://www.instagram.com/reel/DgfUzHlOjdf/?utm_source=ig_web_copy_link&lqvp=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
+    },
+    {
+      "key": "post_b",
+      "label": "Post B",
+      "url": "https://www.instagram.com/reel/Dgh24MSOaUp/?utm_source=ig_web_copy_link&hvrq=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
+    },
+    {
+      "key": "intro_reel",
+      "label": "Product / company introduction Reel",
+      "url": "https://www.instagram.com/reel/DgXxq5ygh_8/?jplx=MWo1ZzRiYXVrYW4zeg=="
+    }
+  ],
+  "templates": [
+    {
+      "name": "Universal Introduction — New Contact",
+      "category": "persona",
+      "body": "Hello {{name}} 👋\n\nGreetings from Kalika Enterprises!\n\nWe work with businesses looking for industrial packaging solutions.\nAre you currently sourcing packaging, or planning any upcoming requirements?\n\nYou can take a quick look at our latest update here:\n{{post_link}}\n\nIf you share your product, specification and approximate quantity,\nwe can understand your requirement and guide you further.\n\n📞 +91 70702 42402 | +91 96659 34999 | +91 9096134805\n🌐 www.kalikaindia.com\n\nThank you,\nTeam Kalika Enterprises",
+      "post_key": "intro_reel",
+      "variables": [
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Procurement / Purchase Manager",
+      "category": "persona",
+      "body": "Hi {{name}} 👋\n\nHope you're doing well.\n\nAre you reviewing any current or upcoming packaging purchase\nrequirements for {{company}}?\n\nKalika Enterprises supplies industrial packaging products including\nstretch film, BOPP tape and other packaging solutions.\n\nSharing our latest update for a quick look:\n{{post_link}}\n\nIf you can share the product, required specification and quantity,\nwe'd be happy to understand your sourcing requirement.\n\n📞 +91 70702 42402 | +91 96659 34999\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "company",
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Factory Owner / Manufacturing Business",
+      "category": "persona",
+      "body": "Hello {{name}} 👋\n\nEvery production unit needs dependable packaging for handling,\nstorage and dispatch.\n\nDoes {{company}} have any current or upcoming requirements for\nstretch film, BOPP tape or industrial packaging?\n\nHere's a quick look at our latest update:\n{{post_link}}\n\nShare your application and required quantity, and our team can\nconnect with you to discuss suitable options.\n\nKalika Enterprises\n📞 +91 70702 42402 | +91 96659 34999 | +91 9096134805\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "company",
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Warehouse / Logistics / Dispatch Manager",
+      "category": "persona",
+      "body": "Hi {{name}},\n\nA smooth dispatch process starts with the right packaging.\n\nWe'd like to know whether your warehouse or dispatch team has any\nupcoming requirements for pallet wrapping, stretch film or carton-sealing\ntape.\n\nOur latest post:\n{{post_link}}\n\nWhat packaging products does your team use most frequently?\n\nTeam Kalika Enterprises\n📞 +91 70702 42402 | +91 9096134805\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Distributor / Dealer / Wholesaler",
+      "category": "persona",
+      "body": "Hello {{name}} 🤝\n\nWe'd love to explore a business association with {{company}}.\n\nKalika Enterprises works in industrial packaging products such as\nLLDPE stretch film, BOPP tape and other packaging categories.\n\nPlease have a look at our latest update:\n{{post_link}}\n\nAre you currently expanding your packaging product range or evaluating\nnew manufacturing / supply partners?\n\nFor product details and enquiries:\n📞 +91 70702 42402 | +91 96659 34999\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "company",
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Existing Customer",
+      "category": "persona",
+      "body": "Hello {{name}} 👋\n\nGreetings from Kalika Enterprises!\n\nSharing our latest update with you:\n{{post_link}}\n\nWe'd also like to check whether you have any upcoming packaging\nrequirements or replenishment plans.\n\nFeel free to share the product, specification and expected quantity.\nWe'll be glad to coordinate with you.\n\nThank you for your continued association.\n\n📞 +91 70702 42402 | +91 96659 34999 | +91 9096134805\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Previous Enquiry / Follow-Up",
+      "category": "follow_up",
+      "body": "Hi {{name}},\n\nFollowing up on your earlier packaging enquiry for {{product}}.\n\nMay I know if the requirement is still active, or if you have any\nnew purchase plans coming up?\n\nSharing our recent update for reference:\n{{post_link}}\n\nIf convenient, please send the required specification and quantity.\nWe'll take it forward accordingly.\n\nTeam Kalika Enterprises\n📞 +91 70702 42402 | +91 96659 34999\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "name",
+        "post_link",
+        "product"
+      ]
+    },
+    {
+      "name": "Automotive / Engineering / Metal Components",
+      "category": "persona",
+      "body": "Hello {{name}},\n\nFor engineering and component businesses, packaging requirements can\nvary depending on the product, handling and storage application.\n\nDoes {{company}} currently use stretch film, VCI packaging or other\nindustrial packaging materials?\n\nYou can view our latest update here:\n{{post_link}}\n\nShare the component/application, packaging type and approximate quantity\nso we can understand your requirement.\n\nKalika Enterprises\n📞 +91 70702 42402 | +91 96659 34999\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "company",
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Fmcg / E-Commerce / Carton-Based Dispatch",
+      "category": "persona",
+      "body": "Hi {{name}} 👋\n\nManaging regular carton dispatches?\n\nWe'd love to understand your requirements for packaging materials such as\nstretch film and BOPP carton-sealing tape.\n\nHere's our latest update:\n{{post_link}}\n\nWhich packaging material does your team use regularly, and are you\nplanning any upcoming procurement?\n\nKalika Enterprises\n📞 +91 70702 42402 | +91 9096134805\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Short, Crispy Message — Social Post Sharing",
+      "category": "persona",
+      "body": "Hello {{name}} 👋\n\nA quick update from Kalika Enterprises!\n\nTake a look at our latest post:\n{{post_link}}\n\nDo you have any current or upcoming industrial packaging requirements?\nShare the product + specification + quantity, and let's connect.\n\n📞 +91 70702 42402 | +91 96659 34999 | +91 9096134805\n🌐 www.kalikaindia.com",
+      "post_key": "post_a",
+      "variables": [
+        "name",
+        "post_link"
+      ]
+    },
+    {
+      "name": "Follow-Up 1 — After Initial Message",
+      "category": "follow_up",
+      "body": "Hi {{name}}, just checking whether you had a chance to view the update.\nDo you have any current or upcoming packaging requirements?",
+      "post_key": "post_a",
+      "variables": [
+        "name"
+      ]
+    },
+    {
+      "name": "Follow-Up 2 — Requirement Not Yet Confirmed",
+      "category": "follow_up",
+      "body": "Thanks, {{name}}. Whenever your next requirement is planned, feel free\nto share the product, specification and approximate quantity.\nWe'll be happy to connect.",
+      "post_key": "post_a",
+      "variables": [
+        "name"
+      ]
+    },
+    {
+      "name": "Follow-Up 3 — Close The Loop",
+      "category": "follow_up",
+      "body": "Hi {{name}}, we'll close the loop for now.\nIf any packaging requirement comes up in the future, you can reach\nKalika Enterprises using the contact details below.\nThank you for your time.",
+      "post_key": "post_a",
+      "variables": [
+        "name"
+      ]
+    },
+    {
+      "name": "Recommended Default (Post-Led)",
+      "category": "recommended",
+      "body": "Hello {{name}} 👋\n\nGreetings from Kalika Enterprises!\n\nAre you currently planning any packaging purchases for {{company}}?\n\nSharing a quick update from our team:\n{{post_link}}\n\nIf you share the product, specification and approximate quantity,\nwe'd be happy to understand your requirement.\n\n📞 +91 70702 42402 | +91 96659 34999 | +91 9096134805\n🌐 www.kalikaindia.com\n\nLooking forward to connecting.\nTeam Kalika Enterprises",
+      "post_key": "post_a",
+      "variables": [
+        "company",
+        "name",
+        "post_link"
+      ]
+    }
+  ]
+}
