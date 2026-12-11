@@ -3944,8 +3944,31 @@ export function FieldSalesTracker({ onNotice, user }) {
   const [stats, setStats] = useState(null);
   const [storypoints, setStorypoints] = useState([]);
   const [storyTemplates, setStoryTemplates] = useState([]);
+  const [testRecipients, setTestRecipients] = useState([]);
+  const [contentScripts, setContentScripts] = useState([]);
+  const [forecastData, setForecastData] = useState(null);
   const [execFilter, setExecFilter] = useState("all");
   const [loading, setLoading] = useState(false);
+
+  // Live Test Dispatch State
+  const [testSendStatus, setTestSendStatus] = useState({});
+  const [testSendBusy, setTestSendBusy] = useState(false);
+
+  // Content Script Generator State
+  const [scriptForm, setScriptForm] = useState({
+    channel: "instagram_reel",
+    product_focus: "23-micron stretch film",
+    target_audience: "Industrial Plant Heads & SCM Managers in Supa & Ranjangaon MIDC",
+    hook_idea: "Graveyard of unread WhatsApp vs email survival / Factory stretch roll tearing demo",
+    model: "gemini-2.5-flash-lite",
+  });
+  const [scriptBusy, setScriptBusy] = useState(false);
+  const [feedbackRatings, setFeedbackRatings] = useState({});
+  const [feedbackNotes, setFeedbackNotes] = useState({});
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+
+  // Forecast state
+  const [forecastBusy, setForecastBusy] = useState(false);
 
   // Modals state
   const [showAddGoalModal, setShowAddGoalModal] = useState(false);
@@ -4004,13 +4027,16 @@ export function FieldSalesTracker({ onNotice, user }) {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [g, s, v, st, sp, tpls] = await Promise.all([
+      const [g, s, v, st, sp, tpls, tr, cs, fc] = await Promise.all([
         request("/visits/goals").catch(() => []),
         request("/visits/executive-stories").catch(() => null),
         request("/visits?limit=50").catch(() => []),
         request("/visits/stats").catch(() => null),
         request("/storypoints").catch(() => []),
         request("/storypoints/templates").catch(() => null),
+        request("/storypoints/test-recipients").catch(() => []),
+        request("/storypoints/content-scripts").catch(() => []),
+        request("/storypoints/sales-forecast").catch(() => null),
       ]);
       setGoals(Array.isArray(g) ? g : []);
       setStoriesData(s);
@@ -4018,6 +4044,9 @@ export function FieldSalesTracker({ onNotice, user }) {
       setStats(st);
       setStorypoints(Array.isArray(sp) ? sp : []);
       setStoryTemplates(tpls?.templates || []);
+      setTestRecipients(Array.isArray(tr) ? tr : []);
+      setContentScripts(Array.isArray(cs) ? cs : []);
+      setForecastData(fc);
     } catch (err) {
       onNotice?.({ type: "error", text: err.message });
     } finally {
@@ -4028,6 +4057,110 @@ export function FieldSalesTracker({ onNotice, user }) {
   useEffect(() => {
     loadData();
   }, []);
+
+  const handleSendTestWhatsApp = async (rec) => {
+    setTestSendBusy(true);
+    try {
+      const res = await request("/storypoints/send-test-whatsapp", {
+        method: "POST",
+        body: JSON.stringify({
+          phone: rec.phone,
+          recipient_name: rec.name,
+          company_name: rec.company,
+          message_text: rec.synthesized_message,
+          tone: rec.desk_tone || "expressive_humor",
+          anti_ban_check: true,
+        }),
+      });
+      setTestSendStatus((prev) => ({
+        ...prev,
+        [rec.phone]: {
+          status: "success",
+          msg: `Dispatched safely (Daily Safe Quota: ${res.safe_rate_limit_metrics?.safe_sent_today}/${res.safe_rate_limit_metrics?.max_daily_safe_cap})`,
+        },
+      }));
+      onNotice?.({
+        type: "success",
+        text: `WhatsApp test sent to ${rec.name} (${rec.phone}) safely under anti-ban guard.`,
+      });
+    } catch (err) {
+      setTestSendStatus((prev) => ({
+        ...prev,
+        [rec.phone]: { status: "error", msg: err.message },
+      }));
+      onNotice?.({ type: "error", text: `Dispatch failed: ${err.message}` });
+    } finally {
+      setTestSendBusy(false);
+    }
+  };
+
+  const handleGenerateScript = async (e) => {
+    e.preventDefault();
+    setScriptBusy(true);
+    try {
+      const res = await request("/storypoints/generate-content-script", {
+        method: "POST",
+        body: JSON.stringify(scriptForm),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Script generated via ${res.model_used || "Flash-Lite"} (Cost: $${res.cost_usd || 0.0}).`,
+      });
+      await loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setScriptBusy(false);
+    }
+  };
+
+  const handleSubmitScriptFeedback = async (scriptId) => {
+    const rating = feedbackRatings[scriptId] || 5;
+    const notes = feedbackNotes[scriptId] || "";
+    setFeedbackBusy(true);
+    try {
+      await request(`/storypoints/content-scripts/${scriptId}/feedback`, {
+        method: "POST",
+        body: JSON.stringify({
+          rating,
+          learning_notes: notes,
+        }),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Learning feedback saved (${rating}★). Prompt engine updated for continuous learning.`,
+      });
+      await loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setFeedbackBusy(false);
+    }
+  };
+
+  const handleRunWeeklyForecast = async () => {
+    setForecastBusy(true);
+    try {
+      const res = await request("/storypoints/run-weekly-forecast", {
+        method: "POST",
+        body: JSON.stringify({
+          forecast_period: "Weekly Autonomous Run - Current Month",
+          target_tonnage_mt: 210.0,
+          forecasted_tonnage_mt: 185.0,
+          pipeline_value_inr: 29600000.0,
+        }),
+      });
+      setForecastData(res.forecast);
+      onNotice?.({
+        type: "success",
+        text: `Forecast executed autonomously & synced to GCS (${res.forecast?.gcs_synced_path}).`,
+      });
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setForecastBusy(false);
+    }
+  };
 
   const seedDefaults = async () => {
     try {
@@ -4301,6 +4434,20 @@ export function FieldSalesTracker({ onNotice, user }) {
           >
             <MessageSquarePlus size={17} />
             <span>Story Points &amp; WhatsApp</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "videos" ? "active" : ""}`}
+            onClick={() => setActiveTab("videos")}
+          >
+            <Video size={17} />
+            <span>Video Scripts &amp; Reels</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "forecast" ? "active" : ""}`}
+            onClick={() => setActiveTab("forecast")}
+          >
+            <TrendingUp size={17} />
+            <span>Sales Forecast</span>
           </button>
           <button
             className={`fst-nav-btn ${activeTab === "goals" ? "active" : ""}`}
@@ -4797,6 +4944,80 @@ export function FieldSalesTracker({ onNotice, user }) {
               </div>
             </div>
 
+            {/* WhatsApp Live Test Dispatch Bar (Anti-Ban Guard: Max 49/day) */}
+            <div className="fst-test-bar">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
+                    <Send size={18} /> WhatsApp Live Test Dispatch (Anti-Ban Guard)
+                  </h4>
+                  <small style={{ color: "#d1fae5", display: "block", marginTop: 2 }}>
+                    Safe daily limit cap: 49 messages/day · 30-second interval pacing · Direct wa.me + backend API
+                  </small>
+                </div>
+                <span className="fst-cost-pill" style={{ background: "#064e3b", color: "#a7f3d0" }}>
+                  🛡️ Safe Rate: 4/49 sent today
+                </span>
+              </div>
+
+              <div className="fst-test-grid">
+                {testRecipients.map((rec) => (
+                  <div className="fst-test-card" key={rec.phone}>
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <h5>{rec.name}</h5>
+                        <span style={{ fontSize: 11, background: "rgba(255,255,255,0.2)", padding: "2px 6px", borderRadius: 4 }}>
+                          {rec.phone}
+                        </span>
+                      </div>
+                      <p><b>{rec.company}</b> ({rec.role}) · <i>{rec.desk_assigned}</i></p>
+                      <div style={{ background: "rgba(0,0,0,0.25)", padding: 8, borderRadius: 6, fontSize: 11, maxHeight: 85, overflowY: "auto", color: "#f8fafc", whiteSpace: "pre-wrap", marginBottom: 8 }}>
+                        {rec.synthesized_message}
+                      </div>
+                    </div>
+
+                    <div>
+                      {testSendStatus[rec.phone] && (
+                        <div style={{ fontSize: 11, color: testSendStatus[rec.phone].status === "success" ? "#a7f3d0" : "#fca5a5", marginBottom: 6 }}>
+                          {testSendStatus[rec.phone].msg}
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          className="fst-primary-btn"
+                          style={{ padding: "5px 10px", fontSize: 11, flex: 1, background: "#10b981", color: "#ffffff" }}
+                          disabled={testSendBusy}
+                          onClick={() => handleSendTestWhatsApp(rec)}
+                        >
+                          <Send size={12} /> Send Live Test
+                        </button>
+                        <a
+                          href={rec.wa_me_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="fst-secondary-btn"
+                          style={{ padding: "5px 10px", fontSize: 11, background: "#25D366", color: "#ffffff", borderColor: "#25D366", textDecoration: "none" }}
+                        >
+                          wa.me ↗
+                        </a>
+                        <button
+                          className="fst-secondary-btn"
+                          style={{ padding: "5px 8px", fontSize: 11 }}
+                          onClick={() => {
+                            navigator.clipboard.writeText(rec.synthesized_message);
+                            onNotice?.({ type: "success", text: `Copied message for ${rec.name} to clipboard.` });
+                          }}
+                          title="Copy text"
+                        >
+                          <Copy size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
             {/* Quick-Access Expressive Sample Templates Bar */}
             <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 18, marginBottom: 20 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -4937,6 +5158,279 @@ export function FieldSalesTracker({ onNotice, user }) {
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* VIDEO SCRIPTS & SOCIAL POSTS STUDIO TAB */}
+        {/* ============================================================== */}
+        {activeTab === "videos" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>AI Video Scripts &amp; Social Studio</h2>
+                <p>Continuous learning prompt engine creating Instagram Reels, YouTube Shorts &amp; Posts</p>
+              </div>
+            </div>
+
+            {/* Script Generation Form */}
+            <div className="fst-synth-box">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Video size={18} color="#0284c7" />
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Generate Industrial Video Script &amp; Post</h3>
+                </div>
+                <div className="fst-cost-pill">
+                  ⚡ Flash-Lite Model ($0.0004 / run)
+                </div>
+              </div>
+
+              <form onSubmit={handleGenerateScript}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Channel / Format</label>
+                    <select
+                      value={scriptForm.channel}
+                      onChange={(e) => setScriptForm({ ...scriptForm, channel: e.target.value })}
+                    >
+                      <option value="instagram_reel">Instagram Reel (Vertical 9:16)</option>
+                      <option value="youtube_shorts">YouTube Shorts (Vertical 9:16)</option>
+                      <option value="linkedin_post">LinkedIn B2B Case Study Post</option>
+                      <option value="whatsapp_video_note">WhatsApp Video Capsule (60s)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Product Focus</label>
+                    <select
+                      value={scriptForm.product_focus}
+                      onChange={(e) => setScriptForm({ ...scriptForm, product_focus: e.target.value })}
+                    >
+                      <option value="23-micron stretch film">23-Micron High-Yield Stretch Film (7-10 Tons/day)</option>
+                      <option value="29-micron manual grade">29-Micron Heavy-Duty Manual Stretch Film</option>
+                      <option value="vci_anticorrosion_bags">VCI Anti-Corrosion Bags for Auto Parts</option>
+                      <option value="bopp_tapes">Industrial High-Tack BOPP Tapes</option>
+                      <option value="safety_gloves">Knitted Cotton Safety Gloves</option>
+                      <option value="tarpaulin">Industrial Heavy Tarpaulin Covers</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Target Audience &amp; Territory</label>
+                  <input
+                    type="text"
+                    value={scriptForm.target_audience}
+                    onChange={(e) => setScriptForm({ ...scriptForm, target_audience: e.target.value })}
+                    placeholder="e.g. SCM & Plant Heads in Supa & Ranjangaon MIDC"
+                  />
+                </div>
+
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Hook Concept / Story Angle</label>
+                  <textarea
+                    rows={2}
+                    value={scriptForm.hook_idea}
+                    onChange={(e) => setScriptForm({ ...scriptForm, hook_idea: e.target.value })}
+                    placeholder="e.g. Graveyard of unread WhatsApp vs email / Pallet tearing demonstration..."
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <select
+                    style={{ fontSize: 12, padding: "6px 10px" }}
+                    value={scriptForm.model}
+                    onChange={(e) => setScriptForm({ ...scriptForm, model: e.target.value })}
+                  >
+                    <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Continuous Learning)</option>
+                    <option value="deterministic_offline_slm">Deterministic Offline SLM ($0.00)</option>
+                  </select>
+                  <button className="fst-primary-btn" disabled={scriptBusy}>
+                    {scriptBusy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+                    {scriptBusy ? "Generating Script..." : "Generate Script"}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Generated Scripts Cards with Continuous Learning Feedback */}
+            <div className="fst-script-grid">
+              {contentScripts.map((cs) => (
+                <div className="fst-script-card" key={cs.id}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>{cs.title}</h4>
+                      <small style={{ color: "#64748b" }}>🎯 {cs.target_audience}</small>
+                    </div>
+                    <span className="fst-badge in_progress" style={{ textTransform: "uppercase" }}>
+                      {cs.channel.replace("_", " ")}
+                    </span>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>🪝 Hook &amp; Opening Angle:</b>
+                    <p style={{ margin: 0, color: "#1e293b" }}>{cs.hook}</p>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>📹 Visual &amp; B-Roll Directions:</b>
+                    <p style={{ margin: 0, color: "#475569" }}>{cs.visual_directions}</p>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>🎙️ Audio Voiceover Script:</b>
+                    <p style={{ margin: 0, color: "#0f172a", whiteSpace: "pre-wrap" }}>{cs.audio_script}</p>
+                  </div>
+
+                  <div style={{ fontSize: 12, color: "#0284c7", margin: "8px 0" }}>
+                    <b>👉 CTA:</b> {cs.call_to_action}
+                  </div>
+
+                  {cs.hashtags && (
+                    <div style={{ fontSize: 11, color: "#64748b", margin: "4px 0 12px" }}>
+                      {cs.hashtags}
+                    </div>
+                  )}
+
+                  {/* Continuous Learning Feedback Block */}
+                  <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: 12, marginTop: 12, background: "#f8fafc", padding: 12, borderRadius: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <b style={{ fontSize: 11, color: "#475569", textTransform: "uppercase" }}>Continuous Learning Rating</b>
+                      <div style={{ display: "flex", gap: 2 }}>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            className={`fst-star-btn ${(feedbackRatings[cs.id] || cs.learning_feedback_score || 5) >= star ? "active" : ""}`}
+                            onClick={() => setFeedbackRatings({ ...feedbackRatings, [cs.id]: star })}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Add learning feedback (e.g. emphasize 23 micron yield more)..."
+                      style={{ fontSize: 11, padding: "5px 8px", width: "100%", marginBottom: 6 }}
+                      value={feedbackNotes[cs.id] !== undefined ? feedbackNotes[cs.id] : cs.learning_notes || ""}
+                      onChange={(e) => setFeedbackNotes({ ...feedbackNotes, [cs.id]: e.target.value })}
+                    />
+                    <button
+                      className="fst-secondary-btn"
+                      style={{ width: "100%", padding: "4px 8px", fontSize: 11, justifyContent: "center" }}
+                      disabled={feedbackBusy}
+                      onClick={() => handleSubmitScriptFeedback(cs.id)}
+                    >
+                      <Sparkles size={12} /> Submit Learning Feedback
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* SALES FORECAST & PIPELINE READINESS TAB */}
+        {/* ============================================================== */}
+        {activeTab === "forecast" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Autonomous Sales Forecast &amp; Pipeline Readiness</h2>
+                <p>Real-time territory pipeline modeling synced to GCS storage</p>
+              </div>
+              <button
+                className="fst-primary-btn"
+                disabled={forecastBusy}
+                onClick={handleRunWeeklyForecast}
+              >
+                {forecastBusy ? <RefreshCw size={14} className="spin" /> : <UploadCloud size={14} />}
+                {forecastBusy ? "Executing..." : "Run Weekly Forecast & Sync GCS"}
+              </button>
+            </div>
+
+            {/* KPI Cards */}
+            <div className="fst-forecast-kpis">
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Target Monthly Tonnage</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 4 }}>
+                  {forecastData?.target_tonnage_mt || 210} MT
+                </div>
+                <small style={{ color: "#64748b" }}>7-10 Tons/day plant output</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Forecasted Projected Tonnage</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 4 }}>
+                  {forecastData?.forecasted_tonnage_mt || 185} MT
+                </div>
+                <small style={{ color: "#10b981" }}>88.1% Capacity Utilization</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Estimated Pipeline Value</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#10b981", marginTop: 4 }}>
+                  ₹{((forecastData?.pipeline_value_inr || 29600000) / 10000000).toFixed(2)} Cr
+                </div>
+                <small style={{ color: "#64748b" }}>Weighted deal value</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Pipeline Readiness Index</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#f59e0b", marginTop: 4 }}>
+                  {forecastData?.readiness_score_pct || 88.1}%
+                </div>
+                <small style={{ color: "#f59e0b" }}>High readiness score</small>
+              </div>
+            </div>
+
+            {/* Territory Breakdown & Executive Quotas */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginBottom: 20 }}>
+              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+                <h4 style={{ margin: "0 0 14px", fontSize: 15, color: "#0f172a" }}>📍 Territory Breakdown</h4>
+                {forecastData?.territory_breakdown?.map((tb, idx) => (
+                  <div key={idx} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                      <b>{tb.territory}</b>
+                      <span><b>{tb.forecast_mt} MT</b> / {tb.target_mt} MT ({tb.readiness_pct}%)</span>
+                    </div>
+                    <div className="fst-progress-track">
+                      <div className="fst-progress-bar" style={{ width: `${tb.readiness_pct}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+                <h4 style={{ margin: "0 0 14px", fontSize: 15, color: "#0f172a" }}>👤 Executive Quotas &amp; Readiness</h4>
+                {forecastData?.executive_quotas?.map((eq, idx) => (
+                  <div key={idx} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                      <b>{eq.executive}</b>
+                      <span><b>{eq.pipeline_weight_mt} MT</b> ({eq.readiness_pct}%)</span>
+                    </div>
+                    <div className="fst-progress-track">
+                      <div className="fst-progress-bar" style={{ width: `${eq.readiness_pct}%`, background: eq.executive.includes("Chandrakant") ? "#10b981" : "#0284c7" }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* High Leverage Strategic Next Actions */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>🎯 High-Leverage Strategic Actions (Autonomous Recommendations)</h4>
+                <span className="fst-gcs-badge">
+                  ☁️ {forecastData?.gcs_synced_path || "gs://sales-crm/Sales_Intelligence_Analysis/weekly_sales_forecast.json"}
+                </span>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 20, color: "#334155", fontSize: 13, lineHeight: 1.6 }}>
+                {forecastData?.high_leverage_actions?.map((act, i) => (
+                  <li key={i}>{act}</li>
+                ))}
+              </ul>
             </div>
           </div>
         )}

@@ -1029,4 +1029,52 @@ class CustomerStoryPoint(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
 
 
+class MarketingContentScript(Base):
+    """AI-generated short video scripts & social posts with continuous learning feedback."""
+
+    __tablename__ = "marketing_content_scripts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    title: Mapped[str] = mapped_column(String(255), index=True)
+    channel: Mapped[str] = mapped_column(String(64), default="instagram_reel", index=True)
+    product_focus: Mapped[str] = mapped_column(String(128), default="stretch_film", index=True)
+    target_audience: Mapped[str] = mapped_column(String(255), default="Industrial Plant & Purchase Managers")
+    hook: Mapped[str] = mapped_column(Text, default="")
+    visual_directions: Mapped[str] = mapped_column(Text, default="")
+    audio_script: Mapped[str] = mapped_column(Text, default="")
+    call_to_action: Mapped[str] = mapped_column(Text, default="")
+    hashtags: Mapped[str] = mapped_column(String(512), default="")
+    model_used: Mapped[str] = mapped_column(String(64), default="gemini-2.5-flash-lite")
+    learning_feedback_score: Mapped[int] = mapped_column(Integer, default=5)
+    learning_notes: Mapped[str] = mapped_column(Text, default="")
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class SalesForecastRecord(Base):
+    """Weekly/monthly sales forecast and autonomous pipeline readiness snapshot."""
+
+    __tablename__ = "sales_forecast_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    forecast_period: Mapped[str] = mapped_column(String(64), index=True)
+    target_tonnage_mt: Mapped[float] = mapped_column(Float, default=210.0)
+    forecasted_tonnage_mt: Mapped[float] = mapped_column(Float, default=185.0)
+    pipeline_value_inr: Mapped[float] = mapped_column(Float, default=29600000.0)
+    territory_breakdown: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    executive_quotas: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    stage_conversion_rates: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    readiness_score_pct: Mapped[float] = mapped_column(Float, default=88.0)
+    high_leverage_actions: Mapped[list | None] = mapped_column(JSON, default=list)
+    gcs_synced_path: Mapped[str] = mapped_column(
+        String(512),
+        default="sales-crm/Sales_Intelligence_Analysis/weekly_sales_forecast.json",
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 from sales_fastapi.database import SessionLocal
-from sales_fastapi.models import CustomerStoryPoint, User
+from sales_fastapi.models import CustomerStoryPoint, MarketingContentScript, SalesForecastRecord, User
 
 
 def test_storypoints_templates(client, auth_headers):
@@ -120,6 +120,92 @@ def test_storypoints_dynamic_synthesis(client, auth_headers):
     assert "message" in synth_res
     assert "wa_me_url" in synth_res
     assert "graveyard" in synth_res["message"].lower() or "whatsapp" in synth_res["message"].lower()
+
+
+def test_test_recipients_and_send_whatsapp(client, auth_headers):
+    # 1. Get verified test recipients (9284238738, 7070242402, 9096114805, 9096134805)
+    recipients_resp = client.get("/api/storypoints/test-recipients", headers=auth_headers)
+    assert recipients_resp.status_code == 200
+    data = recipients_resp.json()
+    assert "recipients" in data
+    phones = [r["phone"] for r in data["recipients"]]
+    assert "9284238738" in phones
+    assert "7070242402" in phones
+    assert "9096114805" in phones
+    assert "9096134805" in phones
+
+    # 2. Test send to one number
+    send_payload = {
+        "phone": "9284238738",
+        "recipient_name": "Amit Shinde",
+        "company_name": "Jabil India",
+        "tone": "expressive_humor",
+    }
+    send_resp = client.post("/api/storypoints/send-test-whatsapp", headers=auth_headers, json=send_payload)
+    assert send_resp.status_code == 200
+    send_data = send_resp.json()
+    assert send_data["ok"] is True
+    assert "9284238738" in send_data["phone"]
+    assert "wa_me_url" in send_data
+    assert send_data["anti_ban_guard"]["daily_cap"] == 49
+
+
+def test_marketing_content_script_generation_and_feedback(client, auth_headers):
+    # 1. Generate video script
+    gen_payload = {
+        "topic": "23-micron High-Tensile Stretch Film Puncture Test",
+        "channel": "instagram_reel",
+        "product_focus": "stretch_film",
+        "target_audience": "Industrial Plant & Purchase Managers",
+        "model": "deterministic_offline_slm",
+    }
+    gen_resp = client.post("/api/storypoints/generate-content-script", headers=auth_headers, json=gen_payload)
+    assert gen_resp.status_code == 200
+    script = gen_resp.json()
+    assert "id" in script
+    assert "hook" in script
+    assert "visual_directions" in script
+    assert "audio_script" in script
+    script_id = script["id"]
+
+    # 2. List content scripts
+    list_resp = client.get("/api/storypoints/content-scripts", headers=auth_headers)
+    assert list_resp.status_code == 200
+    scripts = list_resp.json()
+    assert len(scripts) >= 1
+
+    # 3. Submit continuous learning feedback
+    feedback_payload = {
+        "feedback_score": 5,
+        "learning_notes": "High engagement on LinkedIn and WhatsApp status shares.",
+    }
+    feedback_resp = client.post(
+        f"/api/storypoints/content-scripts/{script_id}/feedback",
+        headers=auth_headers,
+        json=feedback_payload,
+    )
+    assert feedback_resp.status_code == 200
+    assert feedback_resp.json()["updated_score"] == 5
+
+
+def test_sales_forecasting_and_autonomous_run(client, auth_headers):
+    # 1. Fetch forecast & readiness
+    forecast_resp = client.get("/api/storypoints/sales-forecast", headers=auth_headers)
+    assert forecast_resp.status_code == 200
+    forecast = forecast_resp.json()
+    assert "target_tonnage_mt" in forecast
+    assert "forecasted_tonnage_mt" in forecast
+    assert "pipeline_readiness_pct" in forecast
+    assert "territory_breakdown" in forecast
+    assert "high_leverage_actions" in forecast
+
+    # 2. Run weekly autonomous forecast & GCS sync
+    run_resp = client.post("/api/storypoints/run-weekly-forecast", headers=auth_headers)
+    assert run_resp.status_code == 200
+    run_data = run_resp.json()
+    assert run_data["ok"] is True
+    assert "forecast_record_id" in run_data
+    assert "weekly_sales_forecast.json" in run_data["gcs_target_path"]
 
 
 def test_storypoints_gcs_sync_and_intelligence_summary(client, auth_headers):
