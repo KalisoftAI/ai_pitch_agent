@@ -1006,13 +1006,13 @@ def run_weekly_autonomous_forecast(
 
     crm_uploaded = False
     if crm_gcs.available:
-        crm_uploaded = crm_gcs.upload_blob(
+        crm_uploaded = crm_gcs.upload_bytes(
             f"{GCS_PREFIX_INTELLIGENCE}weekly_sales_forecast.json",
             raw_bytes,
             content_type="application/json",
         )
     if primary_gcs.available:
-        primary_gcs.upload_blob(
+        primary_gcs.upload_bytes(
             f"{GCS_PREFIX_SALES_NEW}sales_readiness.json",
             raw_bytes,
             content_type="application/json",
@@ -1074,9 +1074,9 @@ def sync_storypoints_to_gcs(
     crm_uploaded = False
 
     if primary_gcs.available:
-        primary_uploaded = primary_gcs.upload_blob(payload.target_path, raw_bytes, content_type="application/json")
+        primary_uploaded = primary_gcs.upload_bytes(payload.target_path, raw_bytes, content_type="application/json")
     if payload.include_intelligence_analysis and crm_gcs.available:
-        crm_uploaded = crm_gcs.upload_blob(
+        crm_uploaded = crm_gcs.upload_bytes(
             f"{GCS_PREFIX_INTELLIGENCE}customer_storypoints_intelligence.json",
             raw_bytes,
             content_type="application/json",
