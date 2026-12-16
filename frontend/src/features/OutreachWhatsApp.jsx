@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BarChart3, Check, CheckCircle, Clock, Copy, Database, Eye, FileDown, Link2, Loader2, Mail, MessageCircle,
-  Phone, PlugZap, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, UploadCloud, Users, Wifi, WifiOff, X,
+  Activity, AlertCircle, ArrowRight, BarChart3, Check, CheckCircle, ChevronDown, Clock, Copy, Database,
+  Edit2, Eye, FileText, Link2, Loader2, Mail, MessageCircle, Phone, PlugZap, Plus, QrCode, RefreshCw,
+  Search, Send, Settings2, ShieldCheck, Smartphone, Trash2, UploadCloud, Users, Wifi, WifiOff, X,
 } from "lucide-react";
 import QRCode from "qrcode";
 import { normalizePhone } from "../validation";
@@ -28,39 +29,62 @@ async function request(path, options = {}, base = API) {
   return response.status === 204 ? null : response.json();
 }
 const wa = (path, options = {}) => request(path, options, WA_API);
+const api = (path, options = {}) => request(path, options, "/api");
 
 const emptyTemplate = { name: "", category: "general", body: "", variables: [] };
+const emptyTplForm = { name: "", category: "Sales", channel: "whatsapp", body: "", subject: "" };
 const MEDIA_TYPES = ["text", "image", "document", "video", "audio"];
-// Guided "template -> recipients -> connection -> review -> results" workflow.
 const FLOW_STEPS = [
   ["template", "Select template"], ["contacts", "Select contacts"],
   ["connection", "WhatsApp connection"], ["review", "Message review"], ["results", "Sending results"],
 ];
 const FLOW_VARIABLES = ["{{CONTACT_NAME}}", "{{COMPANY_NAME}}", "{{PRODUCT_NAME}}", "{{PHONE}}", "{{ORDER_NUMBER}}"];
 const FLOW_EMOJIS = ["😀", "👍", "🎉", "📦", "✅", "🙏", "📞", "💼", "🚀", "⭐"];
-
-function statusTone(ok, warn = false) {
-  if (ok) return "success";
-  if (warn) return "warn";
-  return "neutral";
-}
+const TPL_CATEGORIES = ["Products", "ERP", "Automation", "Sales", "Customer Feedback", "Instagram", "Other"];
+const TABS = [
+  ["overview", "Overview", Activity], ["send", "Send Message", Send], ["campaigns", "Campaigns", BarChart3],
+  ["templates", "Templates", FileText], ["contacts", "Contacts", Users], ["connection", "WhatsApp Connection", PlugZap],
+  ["resources", "Sales Resources", Database],
+];
 
 function Badge({ tone = "neutral", children }) {
   return <span className={`wa-badge ${tone}`}>{children}</span>;
 }
 
+function SectionHead({ title, sub, action }) {
+  return (
+    <div className="wx-section-head">
+      <div><h3>{title}</h3>{sub && <p className="muted">{sub}</p>}</div>
+      {action}
+    </div>
+  );
+}
+
+function EmptyState({ icon: Icon = MessageCircle, title, hint, action }) {
+  return (
+    <div className="empty-state wx-empty"><Icon size={22} /><p>{title}</p>{hint && <small>{hint}</small>}{action}</div>
+  );
+}
+
 export function OutreachWhatsApp({ onNotice, handoff }) {
+  // ---- navigation / shared UI state ----
+  const [tab, setTab] = useState("overview");
+  const [confirm, setConfirm] = useState(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [smartTemplatesOpen, setSmartTemplatesOpen] = useState(false);
+
+  // ---- existing data state (unchanged contracts) ----
   const [status, setStatus] = useState(null);
   const [waStatus, setWaStatus] = useState(null);
   const [integration, setIntegration] = useState("existing");
   const [integrationBusy, setIntegrationBusy] = useState(false);
-  const [config, setConfig] = useState(null);
   const [templates, setTemplates] = useState([]);
   const [rates, setRates] = useState([]);
   const [contacts, setContacts] = useState([]);
   const [pendingContacts, setPendingContacts] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
   const [dashboard, setDashboard] = useState(null);
+  const [waMessages, setWaMessages] = useState([]);
   const [templateForm, setTemplateForm] = useState(emptyTemplate);
   const [editingTemplate, setEditingTemplate] = useState(0);
   const [preview, setPreview] = useState(null);
@@ -76,6 +100,7 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   const [qrImage, setQrImage] = useState("");
   const [qrBusy, setQrBusy] = useState(false);
   const [composer, setComposer] = useState({ to: "", type: "text", message: "", caption: "", mediaName: "", mediaMime: "", mediaData: "" });
+  const [composerPreviewOpen, setComposerPreviewOpen] = useState(false);
   const [sendBusy, setSendBusy] = useState(false);
   const [sendResult, setSendResult] = useState(null);
   const [checkBusy, setCheckBusy] = useState(false);
@@ -86,7 +111,7 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   const [bulkForm, setBulkForm] = useState({ contacts: "", message: "", delayMs: 3000 });
   const pollRef = useRef(null);
 
-  // --- Guided template send workflow (additive; existing composer/campaigns untouched) ---
+  // Guided campaign workflow state
   const [flowStep, setFlowStep] = useState("template");
   const [flowTemplate, setFlowTemplate] = useState(null);
   const [flowMessage, setFlowMessage] = useState("");
@@ -100,23 +125,41 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   const [flowDispatch, setFlowDispatch] = useState(null);
   const [flowPreviewOpen, setFlowPreviewOpen] = useState(false);
 
+  // Template management state
+  const [tplSearch, setTplSearch] = useState("");
+  const [tplCategory, setTplCategory] = useState("");
+  const [tplForm, setTplForm] = useState(null);
+  const [tplPreview, setTplPreview] = useState(null);
+  const [tplBusy, setTplBusy] = useState(false);
+
+  // Contact management state
+  const [contactSearch, setContactSearch] = useState("");
+  const [contactFiles, setContactFiles] = useState([]);
+  const [contactBusy, setContactBusy] = useState(false);
+
   const notifyError = (error) => onNotice?.({ type: "error", text: error?.message || "WhatsApp action failed" });
   const notifySuccess = (text) => onNotice?.({ type: "success", text });
+  const askConfirm = (opts) => setConfirm(opts);
+  const runConfirm = async () => {
+    const action = confirm?.onConfirm;
+    setConfirm(null);
+    if (action) await action();
+  };
 
   const loadAll = async () => {
     setBusy(true);
     try {
-      const [s, t, r, c, p, camp, dash, cfg, waS, integ] = await Promise.all([
+      const [s, t, r, c, p, camp, dash, waS, integ, msgs] = await Promise.all([
         request("/status").catch(() => null),
         request("/templates"),
         request("/rates"),
-        request("/contacts?approved=true"),
-        request("/contacts?approved=false"),
+        request("/contacts?approved_only=true"),
+        request("/contacts?approved_only=false"),
         request("/campaigns"),
         request("/dashboard"),
-        request("/../admin/config-status").catch(() => null),
         wa("/status").catch(() => null),
         wa("/integration").catch(() => null),
+        wa("/messages?limit=12").catch(() => []),
       ]);
       setStatus(s);
       setTemplates(Array.isArray(t) ? t : []);
@@ -125,8 +168,8 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
       setPendingContacts(Array.isArray(p) ? p : []);
       setCampaigns(Array.isArray(camp) ? camp : []);
       setDashboard(dash || null);
-      setConfig(cfg || null);
       setWaStatus(waS || null);
+      setWaMessages(Array.isArray(msgs) ? msgs : []);
       const selected = integ?.integration || waS?.selected_integration || s?.selected_integration || "existing";
       setIntegration(selected);
       setCampaignForm((form) => ({ ...form, template_id: form.template_id || String((Array.isArray(t) ? t : []).find((row) => row.status === "approved")?.id || "") }));
@@ -230,7 +273,10 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
 
   const editTemplate = (template) => { setEditingTemplate(template.id); setTemplateForm({ name: template.name, category: template.category || "general", body: template.body, variables: template.variables || [] }); };
   const approveTemplate = async (id) => { try { await request(`/templates/${id}/approve`, { method: "POST" }); notifySuccess("Template approved"); await loadAll(); } catch (error) { notifyError(error); } };
-  const previewTemplate = async (id) => { try { setPreview(await request(`/templates/${id}/preview`, { method: "POST", body: JSON.stringify({ rate_ids: selectedRateIds }) })); } catch (error) { notifyError(error); } };
+  const previewTemplate = async (id) => {
+    try { setPreview(await request("/templates/preview", { method: "POST", body: JSON.stringify({ template_id: id, rate_ids: selectedRateIds }) })); }
+    catch (error) { notifyError(error); }
+  };
 
   const submitRate = async (event) => {
     event.preventDefault(); setBusy(true);
@@ -284,7 +330,6 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
 
   const connectBaileys = async () => { setQrBusy(true); try { await refreshBaileys(true); notifySuccess("QR/status refreshed. Scan with WhatsApp if a QR is shown."); } catch (e) { notifyError(e); } finally { setQrBusy(false); } };
   const resetBaileysSession = async () => {
-    if (!window.confirm("Clear Baileys session and generate a new QR?")) return;
     setQrBusy(true);
     try { await wa("/baileys/session/clear", { method: "POST" }); setQrImage(""); setQrData(null); await refreshBaileys(true); notifySuccess("Baileys session cleared. Scan the new QR."); }
     catch (e) { notifyError(e); } finally { setQrBusy(false); }
@@ -356,24 +401,35 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   const totals = dashboard?.totals || {};
   const products = Array.from(new Map(approvedRates.map((rate) => [rate.product_id, rate.product_name])).entries());
   const existingGateway = waStatus?.gateway || status?.existing?.gateway || status?.gateway || {};
-  const existingEnabled = waStatus?.enabled ?? status?.enabled ?? settingsEnabled(status);
+  const existingEnabled = waStatus?.enabled ?? status?.enabled ?? Boolean(status?.enabled);
   const baileysGateway = waStatus?.baileys?.gateway || status?.baileys?.gateway || baileysStatus || {};
   const baileysConnected = Boolean(baileysGateway?.connected ?? baileysStatus?.connected);
   const selectedBaileys = integration === "baileys";
   const jobProgress = bulkJob?.total ? Math.round(((Number(bulkJob.sent || 0) + Number(bulkJob.failed || 0)) / Number(bulkJob.total)) * 100) : 0;
 
-  // ----- Guided workflow: template -> contacts -> connection -> review -> results -----
+  // Single source of truth for connection state (no duplicate status displays).
+  const connectionError = baileysGateway?.error || qrData?.message || "";
+  const connectionState = baileysConnected ? "Connected"
+    : connectionError ? "Error"
+      : (baileysGateway?.connection === "connecting" || qrBusy) ? "Connecting" : "Disconnected";
+  const connectedNumber = baileysGateway?.me?.number || baileysGateway?.me?.id || "";
+  const connectionTone = connectionState === "Connected" ? "success" : connectionState === "Error" ? "error" : "warn";
+  const uptimeText = baileysGateway?.uptimeSeconds
+    ? `Session active for ${Math.max(1, Math.floor(Number(baileysGateway.uptimeSeconds) / 60))} min`
+    : "";
+
+  // ----- Guided campaign workflow (unchanged API contracts) -----
   const loadFlowTemplates = async () => {
     try {
-      const rows = await request("/templates?channel=whatsapp", {}, "/api");
+      const rows = await api("/templates?channel=whatsapp");
       setFlowTemplates(Array.isArray(rows) ? rows : []);
     } catch { /* keep previous list */ }
   };
   const loadFlowContacts = async () => {
     try {
       const [contactsRows, marketingRows] = await Promise.all([
-        request("/contacts?limit=500", {}, "/api").catch(() => []),
-        request("/marketing-companies?limit=250", {}, "/api").catch(() => []),
+        api("/contacts?limit=500").catch(() => []),
+        api("/marketing-companies?limit=250").catch(() => []),
       ]);
       const rows = [];
       (Array.isArray(contactsRows) ? contactsRows : []).forEach((c) => {
@@ -391,27 +447,31 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   };
   useEffect(() => { loadFlowTemplates(); loadFlowContacts(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // A "Send" click on a WhatsApp template card lands here with the template.
   useEffect(() => {
     if (!handoff?.template) return;
     const t = handoff.template;
     setFlowTemplate({ id: t.id, name: t.name, body: t.body || "", category: t.category || "", channel: t.channel || "whatsapp" });
     setFlowMessage(t.body || "");
-    setComposer((c) => ({ ...c, message: t.body || "" })); // existing composer is prepared too
+    setComposer((c) => ({ ...c, message: t.body || "" }));
     setFlowStep("template");
     setFlowDispatch(null);
     setFlowError("");
+    setTab("send");
     notifySuccess(`Template "${t.name}" loaded. Review, select recipients and confirm before sending.`);
   }, [handoff?.at]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flowInsert = (text) => setFlowMessage((value) => `${value || ""}${text}`);
-  const flowChangeTemplate = (id) => {
+  const insertText = (text) => {
+    setComposer((c) => ({ ...c, message: `${c.message || ""}${text}` }));
+    setFlowMessage((value) => `${value || ""}${text}`);
+  };
+  const flowChangeTemplate = (id, silent = false) => {
     const t = flowTemplates.find((row) => String(row.id) === String(id));
     if (!t) return;
     setFlowTemplate({ id: t.id, name: t.name, body: t.body || "", category: t.category || "", channel: t.channel || "whatsapp" });
     setFlowMessage(t.body || "");
     setComposer((c) => ({ ...c, message: t.body || "" }));
-    notifySuccess(`Template changed to "${t.name}".`);
+    if (!silent) notifySuccess(`Template changed to "${t.name}".`);
   };
   const flowToggleRecipient = (key) => setFlowSelected((prev) => {
     const next = new Set(prev);
@@ -451,7 +511,7 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
     return bad;
   }, [flowSelected, flowContacts, flowManual]); // eslint-disable-line react-hooks/exhaustive-deps
   const flowRender = (text, row) => {
-    if (!row) return String(text || ""); // placeholders stay visible until contact data exists
+    if (!row) return String(text || "");
     const values = {
       CONTACT_NAME: row.name || row.company || "there",
       COMPANY_NAME: row.company || "your organization",
@@ -465,9 +525,6 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
     });
   };
   const flowPreviewText = flowRender(flowMessage, flowRecipients[0] || null);
-  const flowConnectionLabel = selectedBaileys
-    ? (baileysConnected ? "WhatsApp Web (Baileys) - Connected" : "WhatsApp Web (Baileys) - Disconnected")
-    : (existingGateway?.available ? "Existing WhatsApp - Online" : "Existing WhatsApp - Offline");
   const flowValidate = () => {
     if (!flowTemplate) { setFlowError("Select a template first."); return false; }
     if (!String(flowMessage || "").trim()) { setFlowError("Message content is required."); return false; }
@@ -479,10 +536,11 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
     setFlowError("");
     return true;
   };
+  const flowGoContacts = () => { if (flowValidate()) setFlowStep("contacts"); };
   const flowGoConnection = () => { if (flowValidate()) setFlowStep("connection"); };
   const flowGoReview = () => { if (flowValidate()) setFlowStep("review"); };
   const flowSend = async () => {
-    if (!window.confirm(`Send "${flowTemplate?.name || "message"}" to ${flowRecipients.length} recipient(s) via ${selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}? This cannot be undone.`)) return;
+    if (!flowValidate()) { setFlowStep("template"); return; }
     setFlowBusy(true); setFlowError("");
     try {
       const result = await wa("/template-dispatch", {
@@ -523,597 +581,803 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   };
   const flowGroups = Array.from(new Set(flowContacts.map((c) => c.category).filter(Boolean)));
 
-  return (
-    <section className="panel studio-panel outreach-whatsapp">
-      <div className="panel-heading">
-        <div>
-          <div className="section-kicker">OUTREACH / WHATSAPP AUTOMATION</div>
-          <h3>WhatsApp integration workspace</h3>
-          <p className="muted">Choose an integration, connect your account, and manage outreach messages from one place. Existing Meta/Wechaty and Baileys QR sessions stay independent.</p>
-        </div>
-        <div className="button-row">
-          <button className="secondary-button" onClick={loadAll} disabled={busy}><RefreshCw size={14}/> Refresh</button>
-          <button className="primary-button" onClick={async ()=>{ try{ setBusy(true); await request('/bootstrap',{method:'POST'}); notifySuccess('Sample templates and rates are ready'); await loadAll(); } catch(e){ notifyError(e);} finally{ setBusy(false);} }} disabled={busy}><SparklesIcon/> Bootstrap samples</button>
-        </div>
+  // ----- Template management (existing /api/templates CRUD) -----
+  const reloadTemplates = async () => {
+    await Promise.all([loadFlowTemplates(), loadAll()]);
+  };
+  const visibleTemplates = useMemo(() => {
+    const needle = tplSearch.trim().toLowerCase();
+    return flowTemplates.filter((t) => {
+      if (tplCategory && (t.category || "General") !== tplCategory) return false;
+      if (!needle) return true;
+      return [t.name, t.body, t.category].some((v) => String(v || "").toLowerCase().includes(needle));
+    });
+  }, [flowTemplates, tplSearch, tplCategory]);
+
+  const saveTplForm = async (event) => {
+    event.preventDefault();
+    const form = tplForm || {};
+    if (!String(form.name || "").trim()) { notifyError(new Error("Template name is required")); return; }
+    if (!String(form.body || "").trim()) { notifyError(new Error("Message content is required")); return; }
+    setTplBusy(true);
+    try {
+      const payload = {
+        name: String(form.name).trim(), channel: form.channel || "whatsapp",
+        category: form.category || "Other", strategy: "cold_outreach", funnel_stage: "awareness",
+        subject: form.channel === "email" ? (form.subject || form.name) : "", body: form.body,
+      };
+      if (form.id) await api(`/templates/${form.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+      else await api("/templates", { method: "POST", body: JSON.stringify(payload) });
+      setTplForm(null);
+      notifySuccess(form.id ? "Template updated" : "Template created");
+      await reloadTemplates();
+    } catch (error) { notifyError(error); } finally { setTplBusy(false); }
+  };
+  const duplicateTpl = async (t) => {
+    try {
+      await api("/templates", {
+        method: "POST",
+        body: JSON.stringify({
+          name: `${t.name} (copy)`.slice(0, 128), channel: t.channel || "whatsapp",
+          strategy: t.strategy || "cold_outreach", funnel_stage: t.funnel_stage || "awareness",
+          subject: t.subject || "", body: t.body || "", category: t.category || "",
+        }),
+      });
+      notifySuccess(`Duplicated as "${t.name} (copy)".`);
+      await reloadTemplates();
+    } catch (error) { notifyError(error); }
+  };
+  const deleteTpl = (t) => askConfirm({
+    title: "Delete template",
+    message: `Delete "${t.name}"? This cannot be undone.`,
+    label: "Delete template", danger: true,
+    onConfirm: async () => {
+      try { await api(`/templates/${t.id}`, { method: "DELETE" }); notifySuccess(`Deleted "${t.name}".`); await reloadTemplates(); }
+      catch (error) { notifyError(error); }
+    },
+  });
+  const selectTpl = (t, target = "send") => {
+    flowChangeTemplate(t.id, true);
+    setTab(target);
+    if (target === "campaigns") setFlowStep("contacts");
+    notifySuccess(`"${t.name}" loaded. Review and confirm before sending.`);
+  };
+
+  // ----- Contact management (existing /api/contacts/upload) -----
+  const importContacts = async (event) => {
+    event.preventDefault();
+    if (!contactFiles.length) { notifyError(new Error("Choose one or more contact files")); return; }
+    setContactBusy(true);
+    try {
+      const body = new FormData();
+      contactFiles.forEach((file) => body.append("files", file));
+      const result = await api("/contacts/upload", { method: "POST", body });
+      notifySuccess(`Imported ${result.total_imported ?? result.imported ?? 0} contacts`);
+      setContactFiles([]);
+      await Promise.all([loadAll(), loadFlowContacts()]);
+    } catch (error) { notifyError(error); } finally { setContactBusy(false); }
+  };
+  const visibleContacts = useMemo(() => {
+    const needle = contactSearch.trim().toLowerCase();
+    const all = [...pendingContacts, ...contacts].filter((c, i, arr) => arr.findIndex((x) => x.id === c.id) === i);
+    if (!needle) return all;
+    return all.filter((c) => [c.company, c.name, c.contact_name, c.phone].some((v) => String(v || "").toLowerCase().includes(needle)));
+  }, [contacts, pendingContacts, contactSearch]);
+
+  const composerValid = Boolean(composer.to.trim()) && Boolean(composer.message.trim() || composer.caption.trim())
+    && (composer.type === "text" || Boolean(composer.mediaData));
+  const composerPhoneValid = flowValidPhone(normalizePhone(composer.to));
+  const connectionShort = connectionState === "Connected" ? "Connected" : connectionState === "Error" ? "Error" : "Disconnected";
+  const toneForState = (state) => state === "Connected" || state === "sent" || state === "approved" || state === "completed" ? "success"
+    : state === "Error" || state === "failed" ? "error" : "warn";
+
+  const Overview = () => (
+    <div className="wx-stack">
+      <div className="wx-kpis">
+        <div className="wx-kpi"><small>Connection status</small><b>{connectionShort}</b><span>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</span></div>
+        <div className="wx-kpi"><small>Messages sent</small><b>{totals.sent || 0}</b><span>campaign messages sent</span></div>
+        <div className="wx-kpi"><small>Pending messages</small><b>{totals.pending || campaigns.filter((c) => c.status === "pending_review" || c.status === "approved").length || 0}</b><span>review / queued</span></div>
+        <div className="wx-kpi"><small>Failed messages</small><b>{totals.failed || 0}</b><span>delivery failures</span></div>
       </div>
 
-      <div className="wa-kpi-grid">
-        <div className="wa-kpi"><small>Connection</small><b style={{fontSize:16}}>{selectedBaileys ? (baileysConnected ? "Connected" : "Offline") : (existingGateway?.available ? "Online" : "Offline")}</b><span>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</span></div>
-        <div className="wa-kpi"><small>Messages Sent</small><b>{totals.sent || 0}</b><span>campaign messages sent</span></div>
-        <div className="wa-kpi"><small>Pending</small><b>{totals.pending || (campaigns.filter(c=>c.status==="pending_review"||c.status==="approved").length) || 0}</b><span>review/queued campaigns</span></div>
-        <div className="wa-kpi"><small>Failed</small><b>{totals.failed || 0}</b><span>delivery failures recorded</span></div>
+      <div className="wx-actions">
+        <button className="primary-button" onClick={() => setTab("send")}><Send size={14} /> Send Message</button>
+        <button className="secondary-button" onClick={() => setTab("campaigns")}><BarChart3 size={14} /> Create Campaign</button>
+        <button className="secondary-button" onClick={() => setTab("templates")}><FileText size={14} /> Manage Templates</button>
+        <button className="secondary-button" onClick={() => { setTab("connection"); connectBaileys(); }}><QrCode size={14} /> Connect WhatsApp</button>
       </div>
 
-      <div className="wa-divider" />
-      <div className="wa-section-title">
-        <div>
-          <h4>Template send workflow</h4>
-          <p>Select a template, choose recipients, check the connection, then review and confirm before sending.</p>
-        </div>
-        <Badge tone={flowTemplate ? "success" : "neutral"}>{flowTemplate ? flowTemplate.name : "No template selected"}</Badge>
-      </div>
-      <div className="wa-flow-steps" role="tablist" aria-label="Template send steps">
-        {FLOW_STEPS.map(([key, label], index) => (
-          <button key={key} type="button" role="tab" aria-selected={flowStep === key} className={`wa-flow-step ${flowStep === key ? "active" : ""}`} onClick={() => setFlowStep(key)}>
-            <span>{index + 1}</span>{label}
-          </button>
-        ))}
-      </div>
-      {flowError && <div className="wa-status-banner error">{flowError}</div>}
-
-      {flowStep === "template" && (
-        <div className="wa-card wa-stack">
-          <div className="wa-detail-grid">
-            <div><small>Selected template</small><b>{flowTemplate?.name || "None - choose below"}</b></div>
-            <div><small>Channel</small><b>WhatsApp</b></div>
-            <div><small>Category</small><b>{flowTemplate?.category || "General"}</b></div>
-            <div><small>Variables in message</small><b>{FLOW_VARIABLES.filter((v) => String(flowMessage || "").includes(v)).join(", ") || "None"}</b></div>
+      <div className="wx-grid-2">
+        <div className="wx-card">
+          <div className="wx-card-head"><h4>Recent messaging activity</h4>
+            <button className="icon-button" onClick={loadAll} aria-label="Refresh activity"><RefreshCw size={15} className={busy ? "spin" : ""} /></button>
           </div>
-          <label className="wa-form"><span>Change template</span>
-            <select value={flowTemplate?.id || ""} onChange={(e) => flowChangeTemplate(e.target.value)} aria-label="Change WhatsApp template">
-              <option value="">-- choose a WhatsApp template --</option>
+          {waMessages.length ? (
+            <div className="wx-list">
+              {waMessages.slice(0, 6).map((m) => (
+                <div className="wx-row" key={m.id}>
+                  <span><b>{m.phone_number}</b><small>{String(m.message || "").slice(0, 70)} · {String(m.created_at || "").slice(0, 16).replace("T", " ")}</small></span>
+                  <Badge tone={toneForState(m.status)}>{m.status}</Badge>
+                </div>
+              ))}
+            </div>
+          ) : <EmptyState icon={MessageCircle} title="No messages yet" hint="Send your first message to see activity here." action={<button className="secondary-button" onClick={() => setTab("send")}>Send Message</button>} />}
+        </div>
+        <div className="wx-card">
+          <div className="wx-card-head"><h4>Recent campaign status</h4><span className="muted">{campaigns.length} campaigns</span></div>
+          {campaigns.length ? (
+            <div className="wx-list">
+              {campaigns.slice(0, 6).map((c) => (
+                <button className="wx-row selectable" key={c.id} onClick={async () => { setTab("campaigns"); setSelectedCampaign(await request(`/campaigns/${c.id}`)); }}>
+                  <span><b>{c.name}</b><small>{c.sent_count || 0}/{c.total || 0} sent · {c.read_count || 0} read</small></span>
+                  <Badge tone={toneForState(c.status)}>{c.status}</Badge>
+                </button>
+              ))}
+            </div>
+          ) : <EmptyState icon={BarChart3} title="No campaigns yet" hint="Create a campaign to track delivery." action={<button className="secondary-button" onClick={() => setTab("campaigns")}>Create Campaign</button>} />}
+        </div>
+      </div>
+    </div>
+  );
+
+  const Connection = () => (
+    <div className="wx-stack">
+      <SectionHead title="WhatsApp connection" sub="Single source of truth for the Baileys WhatsApp Web session." action={<Badge tone={connectionTone}>{connectionState}</Badge>} />
+      <div className="wx-card wx-conn">
+        <div className="wx-conn-grid">
+          <div className="wx-conn-info">
+            <div className="wx-detail-grid">
+              <div><small>Connection</small><b>{connectionState}</b></div>
+              <div><small>Active integration</small><b>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</b></div>
+              <div><small>Connected number</small><b>{connectedNumber || "Not connected"}</b></div>
+              <div><small>Last connected</small><b>{uptimeText || "—"}</b></div>
+            </div>
+            {connectionState === "Error" && (
+              <div className="wa-status-banner error"><AlertCircle size={14} /> {connectionError || "WhatsApp session is unavailable. Refresh status or reconnect."}</div>
+            )}
+            {connectionState !== "Connected" && connectionState !== "Error" && (
+              <div className="wa-status-banner info">WhatsApp is disconnected. Connect and scan the QR code to start sending.</div>
+            )}
+            <div className="wx-inline">
+              <button className="primary-button" onClick={connectBaileys} disabled={qrBusy}><QrCode size={14} /> {qrBusy ? "Refreshing..." : "Connect WhatsApp"}</button>
+              <button className="secondary-button" onClick={() => refreshBaileys(true)} disabled={qrBusy}><RefreshCw size={14} /> Refresh Status</button>
+              <button className="secondary-button" onClick={flowReconnect} disabled={qrBusy}>Reconnect</button>
+              <button className="secondary-button" onClick={() => askConfirm({
+                title: "Reset WhatsApp session",
+                message: "Clear the saved Baileys session and generate a new QR code? You will need to scan it again with WhatsApp.",
+                label: "Reset Session", danger: true, onConfirm: resetBaileysSession,
+              })} disabled={qrBusy}><WifiOff size={14} /> Reset Session</button>
+            </div>
+            <div className="wx-sub">Integration</div>
+            <div className="wa-segmented wx-segmented">
+              {[["existing", "Existing WhatsApp"], ["baileys", "WhatsApp Web (Baileys)"]].map(([value, label]) => (
+                <button key={value} type="button" className={integration === value ? "active" : ""} onClick={() => selectIntegration(value)} disabled={integrationBusy}>{label}</button>
+              ))}
+            </div>
+          </div>
+          {selectedBaileys && !baileysConnected && (
+            <div className="wx-qr">
+              <div className="wx-detail-label">QR code</div>
+              {qrImage ? <img className="wa-qr-image" src={qrImage} alt="WhatsApp QR code" />
+                : <div className="wa-qr-placeholder">{qrBusy ? "Loading QR..." : "No QR available yet. Click Connect WhatsApp."}</div>}
+              <small className="muted">WhatsApp → Linked devices → Link a device. Refreshes roughly every 30 s.</small>
+              <button className="secondary-button" onClick={connectBaileys} disabled={qrBusy}><RefreshCw size={14} /> Refresh QR</button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  const SendMessage = () => (
+    <div className="wx-stack">
+      <SectionHead title="Send Message" sub="Compose and send an individual WhatsApp message." action={<Badge tone={selectedBaileys ? "success" : "neutral"}>{selectedBaileys ? "Using Baileys" : "Using Existing Integration"}</Badge>} />
+      <form className="wx-card wx-stack" onSubmit={sendComposerMessage}>
+        <div className="wx-form-grid">
+          <label className="wa-form"><span>Recipient mobile number</span>
+            <input value={composer.to} onChange={(e) => setComposer({ ...composer, to: e.target.value })} placeholder="e.g. +91 92842 38738" aria-label="Recipient mobile number" />
+          </label>
+          <label className="wa-form"><span>Use a template (optional)</span>
+            <select value={flowTemplate?.id || ""} onChange={(e) => flowChangeTemplate(e.target.value, true)} aria-label="Use a template">
+              <option value="">Custom message</option>
               {flowTemplates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.category || "General"})</option>)}
             </select>
           </label>
-          <label className="wa-form"><span>Message (edit before sending)</span>
-            <textarea rows={7} value={flowMessage} onChange={(e) => setFlowMessage(e.target.value)} placeholder="Load a template or type a message. Placeholders stay until contact data is available." />
-          </label>
-          <div className="tpl-insert-row"><b className="sub-label">Insert variable</b>{FLOW_VARIABLES.map((v) => <button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(v)}>{v}</button>)}</div>
-          <div className="tpl-insert-row"><b className="sub-label">Insert emoji</b>{FLOW_EMOJIS.map((emoji) => <button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={() => setFlowPreviewOpen(!flowPreviewOpen)}><Eye size={14}/> {flowPreviewOpen ? "Hide preview" : "Preview message"}</button>
-            <button type="button" className="primary-button" onClick={flowGoConnection} disabled={!flowTemplate || !flowMessage.trim()}><Users size={14}/> Select contacts</button>
+        </div>
+        {composer.to.trim() && !composerPhoneValid && <div className="wa-status-banner error">Use a full international number with country code (11–15 digits), e.g. 919284238738.</div>}
+
+        <div>
+          <div className="wx-detail-label">Message type</div>
+          <div className="wa-segmented wx-segmented">
+            {MEDIA_TYPES.map((type) => (
+              <button key={type} type="button" className={composer.type === type ? "active" : ""} onClick={() => setComposer({ ...composer, type })}>{type}</button>
+            ))}
           </div>
-          {flowPreviewOpen && <div className="wa-preview-box"><div className="wa-bubble">{flowMessage || "No message yet"}</div><small className="muted">Placeholders are preserved until contact data is available; the backend replaces them per recipient when sending.</small></div>}
+          {!selectedBaileys && composer.type !== "text" && <div className="wa-status-banner info">Media requires WhatsApp Web (Baileys).</div>}
+        </div>
+
+        <label className="wa-form"><span>{composer.type === "text" ? "Message" : "Caption / message"}</span>
+          <textarea rows={6} value={composer.type === "text" ? composer.message : composer.caption}
+            onChange={(e) => setComposer({ ...composer, [composer.type === "text" ? "message" : "caption"]: e.target.value })}
+            placeholder="Type your WhatsApp message..." aria-label="Message" />
+        </label>
+        <div className="wx-editor-foot">
+          <div className="tpl-insert-row">
+            {FLOW_VARIABLES.slice(0, 4).map((v) => <button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={() => insertText(v)}>{v}</button>)}
+            {FLOW_EMOJIS.slice(0, 6).map((emoji) => <button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={() => insertText(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}
+          </div>
+          <span className="muted">{composer.message.length} characters</span>
+        </div>
+
+        {composer.type !== "text" && (
+          <label className="wa-form"><span>Attachment</span>
+            <input type="file" accept={composer.type === "image" ? "image/*" : composer.type === "video" ? "video/*" : composer.type === "audio" ? "audio/*" : "*/*"} onChange={(e) => onComposerFile(e.target.files?.[0])} />
+          </label>
+        )}
+        {composer.type !== "text" && composer.mediaData && (
+          <div className="wa-preview-box">
+            <div className="wx-inline wx-between"><small className="muted">{composer.mediaName}</small>
+              <button type="button" className="secondary-button" onClick={() => setComposer((c) => ({ ...c, mediaName: "", mediaMime: "", mediaData: "" }))}>Remove</button>
+            </div>
+            {composer.type === "image" && <img src={composer.mediaData} alt="Selected media preview" />}
+          </div>
+        )}
+
+        <div className="wx-inline">
+          <button type="button" className="secondary-button" onClick={verifyNumber} disabled={checkBusy || !selectedBaileys || !composer.to.trim()}><Phone size={14} /> {checkBusy ? "Checking..." : "Verify Number"}</button>
+          <button type="button" className="secondary-button" onClick={() => setComposerPreviewOpen(!composerPreviewOpen)}><Eye size={14} /> {composerPreviewOpen ? "Hide preview" : "Preview Message"}</button>
+          <button type="submit" className="primary-button" disabled={!composerValid || !composerPhoneValid || sendBusy}><Send size={14} /> {sendBusy ? "Sending..." : "Send Message"}</button>
+        </div>
+        {composerPreviewOpen && <div className="wa-preview-box"><div className="wa-bubble">{composer.message || composer.caption || "No message yet"}</div><small className="muted">Variables stay visible until contact data is available; they resolve per recipient when sending.</small></div>}
+        {checkResult && (
+          <div className={`wa-status-banner ${checkResult?.error ? "error" : checkResult?.exists ? "success" : "info"}`}>
+            {checkResult?.error ? checkResult.error : checkResult?.exists ? `Number is on WhatsApp (${checkResult?.jid || checkResult?.number || composer.to})` : "No WhatsApp account was confirmed for this value."}
+          </div>
+        )}
+        {sendResult && (
+          <div className={`wa-status-banner ${sendResult?.error ? "error" : "success"}`}>
+            {sendResult?.error ? sendResult.error : `Message sent. ID: ${sendResult?.id || sendResult?.messageId || "N/A"}`}
+          </div>
+        )}
+      </form>
+    </div>
+  );
+
+  const Campaigns = () => (
+    <div className="wx-stack">
+      <SectionHead title="Campaigns" sub="Prepare recipients, review the message, then confirm before sending." />
+      <div className="wx-card wx-stack">
+        <div className="wx-stepper">
+          {FLOW_STEPS.map(([key, label], index) => (
+            <button key={key} type="button" className={`wx-step ${flowStep === key ? "active" : ""}`} onClick={() => setFlowStep(key)}>
+              <span>{index + 1}</span>{label}
+            </button>
+          ))}
+        </div>
+        {flowError && <div className="wa-status-banner error">{flowError}</div>}
+
+        {flowStep === "template" && (
+          <div className="wx-stack">
+            <div className="wx-form-grid">
+              <label className="wa-form"><span>Campaign name</span>
+                <input value={campaignForm.name} onChange={(e) => setCampaignForm({ ...campaignForm, name: e.target.value })} placeholder="e.g. Diwali offer" />
+              </label>
+              <label className="wa-form"><span>Message template</span>
+                <select value={flowTemplate?.id || ""} onChange={(e) => flowChangeTemplate(e.target.value, true)}>
+                  <option value="">-- choose a WhatsApp template --</option>
+                  {flowTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </label>
+            </div>
+            <label className="wa-form"><span>Message (edit before sending)</span>
+              <textarea rows={6} value={flowMessage} onChange={(e) => setFlowMessage(e.target.value)} placeholder="Load a template or type a message." />
+            </label>
+            <div className="tpl-insert-row">
+              {FLOW_VARIABLES.map((v) => <button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(v)}>{v}</button>)}
+              {FLOW_EMOJIS.map((emoji) => <button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}
+            </div>
+            <div className="wx-inline">
+              <button type="button" className="secondary-button" onClick={() => setFlowPreviewOpen(!flowPreviewOpen)}><Eye size={14} /> {flowPreviewOpen ? "Hide preview" : "Preview Message"}</button>
+              <button type="button" className="primary-button" onClick={flowGoContacts}><Users size={14} /> Select Contacts</button>
+            </div>
+            {flowPreviewOpen && <div className="wa-preview-box"><div className="wa-bubble">{flowMessage || "No message yet"}</div></div>}
+          </div>
+        )}
+
+        {flowStep === "contacts" && (
+          <div className="wx-stack">
+            <div className="wx-inline wx-between">
+              <b>{flowRecipients.length} recipients · {flowInvalid.length} invalid</b>
+              <button type="button" className="secondary-button" onClick={loadFlowContacts}><RefreshCw size={14} /> Refresh contacts</button>
+            </div>
+            <div className="tpl-insert-row">
+              <button type="button" className={`ts-chip ${!flowGroup ? "active" : ""}`} onClick={() => flowToggleGroup("")}>All groups</button>
+              {flowGroups.slice(0, 12).map((group) => <button key={group} type="button" className={`ts-chip ${flowGroup === group ? "active" : ""}`} onClick={() => flowToggleGroup(group)}>{group}</button>)}
+            </div>
+            <div className="wa-recipient-list">
+              {flowContacts.filter((c) => !flowGroup || c.category === flowGroup).slice(0, 200).map((c) => (
+                <label key={c.key} className={`wa-recipient-row ${flowSelected.has(c.key) ? "selected" : ""}`}>
+                  <input type="checkbox" checked={flowSelected.has(c.key)} onChange={() => flowToggleRecipient(c.key)} />
+                  <span><b>{c.name || c.company || c.phone}</b><small>{c.company} · {c.phone} · {c.category || c.source}</small></span>
+                </label>
+              ))}
+              {!flowContacts.length && <small className="muted">No contacts loaded yet.</small>}
+            </div>
+            <label className="wa-form"><span>Manual phone numbers (one per line or comma-separated)</span>
+              <textarea rows={3} value={flowManual} onChange={(e) => setFlowManual(e.target.value)} placeholder={"919876543210\n919812345678"} />
+            </label>
+            {flowInvalid.length > 0 && <div className="wa-status-banner error">Invalid numbers: {flowInvalid.slice(0, 8).join(", ")}. Use 11–15 digits including country code.</div>}
+            <div className="wx-inline">
+              <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}>Back</button>
+              <button type="button" className="primary-button" onClick={flowGoConnection}><PlugZap size={14} /> Continue to connection</button>
+            </div>
+          </div>
+        )}
+
+        {flowStep === "connection" && (
+          <div className="wx-stack">
+            <div className="wx-detail-grid">
+              <div><small>Connection</small><b>{connectionState}</b></div>
+              <div><small>Integration</small><b>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</b></div>
+              <div><small>Connected number</small><b>{connectedNumber || "—"}</b></div>
+              <div><small>Recipients</small><b>{flowRecipients.length}</b></div>
+            </div>
+            {connectionState !== "Connected" && <div className="wa-status-banner info">Connect WhatsApp before sending.</div>}
+            <div className="wx-inline">
+              <button type="button" className="secondary-button" onClick={() => setFlowStep("contacts")}>Back</button>
+              <button type="button" className="secondary-button" onClick={() => setTab("connection")}><Settings2 size={14} /> WhatsApp Connection</button>
+              <button type="button" className="primary-button" onClick={flowGoReview}><Eye size={14} /> Review Message</button>
+            </div>
+          </div>
+        )}
+
+        {flowStep === "review" && (
+          <div className="wx-stack">
+            <div className="wx-detail-grid">
+              <div><small>Template</small><b>{flowTemplate?.name || "Custom message"}</b></div>
+              <div><small>Recipient count</small><b>{flowRecipients.length}</b></div>
+              <div><small>Connection</small><b>{connectionState}</b></div>
+              <div><small>Channel</small><b>WhatsApp</b></div>
+            </div>
+            <div><b className="sub-label">Selected recipients</b>
+              <div className="outreach-chip-row">
+                {flowRecipients.length ? flowRecipients.slice(0, 20).map((r) => <span key={r.phone} className="outreach-chip">{r.name || r.phone} · {r.phone}</span>) : <span className="muted">None selected</span>}
+                {flowRecipients.length > 20 && <span className="outreach-chip">+{flowRecipients.length - 20} more</span>}
+              </div>
+            </div>
+            <div><b className="sub-label">Final message preview</b><div className="wa-preview-box"><div className="wa-bubble">{flowPreviewText || "No message"}</div></div></div>
+            <div className="wx-inline">
+              <button type="button" className="secondary-button" onClick={() => setFlowStep("connection")}>Back</button>
+              <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}><Edit2 size={14} /> Edit Message</button>
+              <button type="button" className="primary-button" disabled={flowBusy} onClick={() => askConfirm({
+                title: "Start campaign",
+                message: `Send "${flowTemplate?.name || "message"}" to ${flowRecipients.length} recipient(s) via ${selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}. This cannot be undone.`,
+                label: "Start Campaign", onConfirm: flowSend,
+              })}><Send size={14} /> {flowBusy ? "Sending..." : "Start Campaign"}</button>
+            </div>
+          </div>
+        )}
+
+        {flowStep === "results" && (
+          <div className="wx-stack">
+            {flowDispatch ? <>
+              <div className="wx-job-grid">
+                <div><small>Sent</small><b>{flowDispatch.sent}</b></div>
+                <div><small>Pending</small><b>{flowDispatch.pending}</b></div>
+                <div><small>Failed</small><b>{flowDispatch.failed}</b></div>
+                <div><small>Total</small><b>{flowDispatch.total}</b></div>
+              </div>
+              <div className="wx-inline">
+                <button type="button" className="secondary-button" onClick={flowRefresh} disabled={flowBusy}><RefreshCw size={14} /> Refresh results</button>
+                {flowDispatch.failed > 0 && <button type="button" className="primary-button" onClick={flowRetry} disabled={flowBusy}><RefreshCw size={14} /> Retry Failed</button>}
+              </div>
+              <div><b className="sub-label">Recipient-wise status</b>
+                <div className="wa-recipient-list">
+                  {(flowDispatch.results || []).map((r) => (
+                    <div key={r.id} className="wa-recipient-row">
+                      <span><b>{r.contact_name || r.phone}</b><small>{r.phone} · {r.status}{r.error ? ` · ${r.error}` : ""}</small></span>
+                      <Badge tone={toneForState(r.status)}>{r.status}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </> : <EmptyState icon={BarChart3} title="No sending results yet" hint="Confirm a campaign to see per-recipient status." />}
+          </div>
+        )}
+      </div>
+
+      <button type="button" className="wx-advanced-toggle" onClick={() => setAdvancedOpen(!advancedOpen)}>
+        <ChevronDown size={16} className={advancedOpen ? "open" : ""} /> Advanced settings &amp; campaign tools
+      </button>
+      {advancedOpen && (
+        <div className="wx-stack">
+          <div className="wx-card wx-stack">
+            <div className="wx-card-head"><h4>Throttled bulk job</h4><Badge tone={baileysConnected ? "success" : "warn"}>{baileysConnected ? "Baileys connected" : "Baileys not connected"}</Badge></div>
+            <form className="wx-form-grid" onSubmit={startBaileysBulk}>
+              <label className="wa-form"><span>Recipients (one per line or comma-separated)</span>
+                <textarea rows={4} value={bulkForm.contacts} onChange={(e) => setBulkForm({ ...bulkForm, contacts: e.target.value })} placeholder={"919876543210\n919812345678"} />
+              </label>
+              <div className="wx-stack">
+                <label className="wa-form"><span>Message</span><textarea rows={3} value={bulkForm.message} onChange={(e) => setBulkForm({ ...bulkForm, message: e.target.value })} placeholder="Bulk message..." /></label>
+                <label className="wa-form"><span>Sending delay (ms)</span><input type="number" min="1000" step="500" value={bulkForm.delayMs} onChange={(e) => setBulkForm({ ...bulkForm, delayMs: e.target.value })} />
+                </label>
+              </div>
+              <div className="wx-inline">
+                <button className="primary-button" disabled={bulkBusy}><Send size={14} /> {bulkBusy ? "Starting..." : "Start Bulk Job"}</button>
+                {bulkJob?.id && <button type="button" className="secondary-button" onClick={() => askConfirm({ title: "Cancel bulk job", message: "Request cancellation of the running bulk job?", label: "Cancel Job", danger: true, onConfirm: cancelBulkJob })}>Cancel Job</button>}
+              </div>
+            </form>
+            {bulkResult?.error && <div className="wa-status-banner error">{bulkResult.error}</div>}
+            {bulkJob?.id && (
+              <div className="wx-stack">
+                <div className="wx-inline wx-between"><b>Job {bulkJob.id}</b><Badge tone={toneForState(bulkJob.status)}>{bulkJob.status || "queued"}</Badge></div>
+                <div className="wa-progress"><span style={{ width: `${Math.max(0, Math.min(100, jobProgress))}%` }} /></div>
+                <div className="wx-job-grid">
+                  <div><small>Total</small><b>{bulkJob.total || 0}</b></div>
+                  <div><small>Sent</small><b>{bulkJob.sent || 0}</b></div>
+                  <div><small>Failed</small><b>{bulkJob.failed || 0}</b></div>
+                  <div><small>Pending</small><b>{Math.max(0, Number(bulkJob.total || 0) - Number(bulkJob.sent || 0) - Number(bulkJob.failed || 0))}</b></div>
+                </div>
+                {Array.isArray(bulkJob.failedContacts) && bulkJob.failedContacts.length > 0 && (
+                  <div className="wa-status-banner error">Failed recipients: {bulkJob.failedContacts.slice(0, 8).join(", ")}</div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="wx-grid-2">
+            <div className="wx-card wx-stack">
+              <div className="wx-card-head"><h4>Campaign builder</h4></div>
+              <form onSubmit={createCampaign} className="wa-form">
+                <label>Campaign name<input value={campaignForm.name} onChange={(e) => setCampaignForm({ ...campaignForm, name: e.target.value })} placeholder="Daily rate blast" required /></label>
+                <label>Template
+                  <select value={campaignForm.template_id} onChange={(e) => setCampaignForm({ ...campaignForm, template_id: e.target.value })} required>
+                    <option value="">Select approved template</option>
+                    {approvedTemplates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                </label>
+                <div className="wx-sub">Approved rates to include</div>
+                <div className="wa-list compact">
+                  {approvedRates.map((rate) => (
+                    <label key={rate.id} className="wa-check">
+                      <input type="checkbox" checked={selectedRateIds.includes(rate.id)} onChange={() => toggleId("rate_ids", rate.id)} />
+                      <span><b>{rate.product_name || rate.product_id}</b><small>₹{rate.rate}/{rate.unit}</small></span>
+                    </label>
+                  ))}
+                  {!approvedRates.length && <small className="muted">Approve a rate before creating a campaign.</small>}
+                </div>
+                <div className="wx-sub">Approved contacts ({contacts.length})</div>
+                <div className="wa-list compact">
+                  {contacts.slice(0, 8).map((c) => (
+                    <label key={c.id} className="wa-check">
+                      <input type="checkbox" checked={selectedContactIds.includes(c.id)} onChange={() => toggleId("contact_ids", c.id)} />
+                      <span><b>{c.company || c.phone}</b><small>{c.phone}</small></span>
+                    </label>
+                  ))}
+                </div>
+                <button className="primary-button" disabled={busy || !approvedTemplates.length}><MessageCircle size={14} /> Create review campaign</button>
+              </form>
+              {selectedCampaign && (
+                <div className="wa-preview">
+                  <div className="wx-sub">{selectedCampaign.name} · {selectedCampaign.status}</div>
+                  <div className="wx-inline">
+                    {selectedCampaign.status === "pending_review" && <button className="primary-button" onClick={() => campaignAction(selectedCampaign.id, "approve")}>Approve campaign</button>}
+                    {selectedCampaign.status === "approved" && <button className="primary-button" onClick={() => askConfirm({ title: "Send campaign", message: `Send ${selectedCampaign.total || 0} approved messages in ${selectedCampaign.name}?`, label: "Send WhatsApp", onConfirm: () => campaignAction(selectedCampaign.id, "send") })}>Send WhatsApp</button>}
+                  </div>
+                  {selectedCampaign.messages?.slice(0, 6).map((message) => (
+                    <details key={message.id} className="wa-message">
+                      <summary>{message.company || message.name} · {message.status}</summary>
+                      <pre>{message.rendered_body}</pre>
+                      <div className="wa-links">
+                        {message.links?.catalog && <a href={message.links.catalog} target="_blank" rel="noreferrer">Catalogue link</a>}
+                        {message.links?.profile && <a href={message.links.profile} target="_blank" rel="noreferrer">Profile link</a>}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div className="wx-card wx-stack">
+              <div className="wx-card-head"><h4>Campaign history</h4><span className="muted">{campaigns.length} campaigns</span></div>
+              <div className="wa-list">
+                {campaigns.map((c) => (
+                  <button key={c.id} className={`wa-row selectable ${selectedCampaign?.id === c.id ? "active" : ""}`} onClick={async () => setSelectedCampaign(await request(`/campaigns/${c.id}`))}>
+                    <span><b>{c.name}</b><small>{c.status} · {c.sent_count}/{c.total} sent · {c.read_count} read</small></span>
+                    <span className="outreach-chip">{c.delivered_count} delivered</span>
+                  </button>
+                ))}
+                {!campaigns.length && <small className="muted">No campaigns yet.</small>}
+              </div>
+              {preview && (
+                <div className="wa-preview">
+                  <div className="wx-sub"><Eye size={14} /> Template preview</div>
+                  {(preview.previews || []).slice(0, 3).map((p, i) => <pre key={i}>{p.body}</pre>)}
+                  {preview.rendered_body && <pre>{preview.rendered_body}</pre>}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
+    </div>
+  );
 
-      {flowStep === "contacts" && (
-        <div className="wa-card wa-stack">
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={loadFlowContacts}><RefreshCw size={14}/> Refresh contacts</button>
-            <span className="muted">{flowRecipients.length} selected · {flowInvalid.length} invalid</span>
+  const Templates = () => (
+    <div className="wx-stack">
+      <SectionHead title="Templates" sub="WhatsApp message templates. Select one to compose or start a campaign."
+        action={<button className="primary-button" onClick={() => setTplForm({ ...emptyTplForm })}><Plus size={14} /> Add New Template</button>} />
+      <div className="wx-card wx-stack">
+        <div className="search-field"><Search size={16} /><input value={tplSearch} onChange={(e) => setTplSearch(e.target.value)} placeholder="Search templates by name, category or content" aria-label="Search templates" />
+        </div>
+        <div className="tpl-insert-row">
+          <button type="button" className={`ts-chip ${!tplCategory ? "active" : ""}`} onClick={() => setTplCategory("")}>All <span>{flowTemplates.length}</span></button>
+          {TPL_CATEGORIES.map((cat) => (
+            <button type="button" key={cat} className={`ts-chip ${tplCategory === cat ? "active" : ""}`} onClick={() => setTplCategory(tplCategory === cat ? "" : cat)} disabled={!flowTemplates.some((t) => (t.category || "General") === cat)}>{cat}</button>
+          ))}
+        </div>
+        {visibleTemplates.length ? (
+          <div className="ts-grid">
+            {visibleTemplates.map((t) => (
+              <div key={t.id} className="ts-card">
+                <div className="ts-card-top"><span className="ts-cat">{t.category || "General"}</span><span className="ts-ch">WhatsApp</span></div>
+                <b>{t.name}</b>
+                <small className="ts-card-preview">{String(t.body || "").slice(0, 130)}</small>
+                <div className="ts-actions">
+                  <button type="button" className="secondary-button" onClick={() => setTplPreview(t)}><Eye size={13} /> Preview</button>
+                  <button type="button" className="secondary-button" onClick={() => setTplForm({ id: t.id, name: t.name, category: t.category || "Other", channel: t.channel || "whatsapp", body: t.body || "", subject: t.subject || "" })}><Edit2 size={13} /> Edit</button>
+                  <button type="button" className="secondary-button" onClick={() => duplicateTpl(t)}><Copy size={13} /> Duplicate</button>
+                  {(t.is_user_created || t.user_id) && <button type="button" className="secondary-button" onClick={() => deleteTpl(t)}><Trash2 size={13} /> Delete</button>}
+                  <button type="button" className="secondary-button" onClick={() => selectTpl(t, "send")}><Send size={13} /> Select</button>
+                  <button type="button" className="primary-button" onClick={() => selectTpl(t, "campaigns")}>Use in Campaign</button>
+                </div>
+              </div>
+            ))}
           </div>
-          <div className="tpl-insert-row"><b className="sub-label">Contact groups</b>
-            <button type="button" className={`ts-chip ${!flowGroup ? "active" : ""}`} onClick={() => flowToggleGroup("")}>All groups</button>
-            {flowGroups.slice(0, 12).map((group) => <button key={group} type="button" className={`ts-chip ${flowGroup === group ? "active" : ""}`} onClick={() => flowToggleGroup(group)}>{group}</button>)}
+        ) : <EmptyState icon={FileText} title="No templates found" hint="Clear the search or add a new template."
+          action={<button className="secondary-button" onClick={() => setTplForm({ ...emptyTplForm })}>Add Template</button>} />}
+      </div>
+
+      <button type="button" className="wx-advanced-toggle" onClick={() => setSmartTemplatesOpen(!smartTemplatesOpen)}>
+        <ChevronDown size={16} className={smartTemplatesOpen ? "open" : ""} /> Smart Templates (admin)
+      </button>
+      {smartTemplatesOpen && (
+        <div className="wx-grid-2">
+          <div className="wx-card wx-stack">
+            <div className="wx-card-head"><h4>Smart template studio</h4></div>
+            <form onSubmit={saveTemplate} className="wa-form">
+              <label>Name<input value={templateForm.name} onChange={(e) => setTemplateForm({ ...templateForm, name: e.target.value })} required /></label>
+              <label>Category<input value={templateForm.category} onChange={(e) => setTemplateForm({ ...templateForm, category: e.target.value })} /></label>
+              <label>Message body<textarea rows={5} value={templateForm.body} onChange={(e) => setTemplateForm({ ...templateForm, body: e.target.value })} placeholder="Namaste {name} ji, today's rate for {product} is {rate}." required /></label>
+              <div className="wx-inline">
+                <button className="primary-button" disabled={busy}><Check size={14} /> {editingTemplate ? "Update" : "Save draft"}</button>
+                {editingTemplate && <button type="button" className="secondary-button" onClick={() => { setEditingTemplate(0); setTemplateForm(emptyTemplate); }}>Cancel</button>}
+              </div>
+            </form>
           </div>
+          <div className="wx-card wx-stack">
+            <div className="wx-card-head"><h4>Smart templates</h4><span className="muted">{templates.length}</span></div>
+            <div className="wa-list">
+              {templates.map((t) => (
+                <div key={t.id} className="wa-row">
+                  <span><b>{t.name}</b><small>{t.status} · v{t.version} · {t.category}</small></span>
+                  <span className="button-row">
+                    <button className="secondary-button" onClick={() => editTemplate(t)}><Edit2 size={13} /></button>
+                    <button className="secondary-button" onClick={() => previewTemplate(t.id)}><Eye size={13} /></button>
+                    {t.status !== "approved" && <button className="secondary-button" onClick={() => approveTemplate(t.id)}>Approve</button>}
+                  </span>
+                </div>
+              ))}
+              {!templates.length && <small className="muted">No smart templates yet.</small>}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  const ContactsSection = () => (
+    <div className="wx-stack">
+      <SectionHead title="Contacts" sub="Import, search and approve contacts for WhatsApp campaigns." />
+      <div className="wx-grid-2">
+        <div className="wx-card wx-stack">
+          <div className="wx-card-head"><h4>Import contacts</h4></div>
+          <form onSubmit={importContacts} className="wx-stack">
+            <input type="file" multiple accept=".csv,.xlsx,.xls,.vcf,.json" onChange={(e) => setContactFiles(Array.from(e.target.files || []))} aria-label="Import contacts" />
+            <small className="muted">CSV, Excel, VCF or JSON. Imported contacts join your contact list and need approval for campaigns.</small>
+            <button className="primary-button" disabled={contactBusy}><UploadCloud size={14} /> {contactBusy ? "Importing..." : "Import Contacts"}</button>
+          </form>
+        </div>
+        <div className="wx-card wx-stack">
+          <div className="wx-card-head"><h4>Selection</h4><span className="muted">{flowRecipients.length} selected</span></div>
+          <div className="wx-detail-grid">
+            <div><small>Total contacts</small><b>{visibleContacts.length}</b></div>
+            <div><small>Approved</small><b>{contacts.length}</b></div>
+            <div><small>Pending approval</small><b>{pendingContacts.length}</b></div>
+            <div><small>Selected for campaign</small><b>{flowRecipients.length}</b></div>
+          </div>
+          <div className="wx-inline">
+            <button className="secondary-button" onClick={() => setTab("campaigns")}><ArrowRight size={14} /> Use selected in Campaigns</button>
+            <button className="secondary-button" onClick={loadFlowContacts}><RefreshCw size={14} /> Refresh</button>
+          </div>
+        </div>
+      </div>
+      <div className="wx-card wx-stack">
+        <div className="search-field"><Search size={16} /><input value={contactSearch} onChange={(e) => setContactSearch(e.target.value)} placeholder="Search contacts by company, name or phone" aria-label="Search contacts" /></div>
+        {visibleContacts.length ? (
           <div className="wa-recipient-list">
-            {flowContacts.filter((c) => !flowGroup || c.category === flowGroup).slice(0, 200).map((c) => (
-              <label key={c.key} className={`wa-recipient-row ${flowSelected.has(c.key) ? "selected" : ""}`}>
-                <input type="checkbox" checked={flowSelected.has(c.key)} onChange={() => flowToggleRecipient(c.key)} />
-                <span><b>{c.name || c.company || c.phone}</b><small>{c.company} · {c.phone} · {c.category || c.source}</small></span>
+            {visibleContacts.map((c) => (
+              <label key={c.id} className={`wa-recipient-row ${flowSelected.has(`m-${c.id}`) || selectedContactIds.includes(c.id) ? "selected" : ""}`}>
+                <input type="checkbox" checked={flowSelected.has(`m-${c.id}`) || selectedContactIds.includes(c.id)} onChange={() => {
+                  flowToggleRecipient(`m-${c.id}`);
+                  toggleId("contact_ids", c.id);
+                }} />
+                <span><b>{c.company || c.name || c.contact_name || c.phone}</b><small>{c.phone} · {c.segment || c.category || "—"} · {c.marketing_approved ? "Approved" : "Pending approval"}</small></span>
+                {!c.marketing_approved && <button className="secondary-button" onClick={(e) => { e.preventDefault(); approveContact(c.id); }}>Approve</button>}
+                {c.marketing_approved && <Badge tone="success">Approved</Badge>}
               </label>
             ))}
-            {!flowContacts.length && <small className="muted">No contacts with phone numbers loaded yet.</small>}
           </div>
-          <label className="wa-form"><span>Manual phone numbers (one per line or comma-separated, with country code)</span>
-            <textarea rows={4} value={flowManual} onChange={(e) => setFlowManual(e.target.value)} placeholder={"919876543210\n919812345678"} />
-          </label>
-          {flowInvalid.length > 0 && <div className="wa-status-banner error">Invalid numbers: {flowInvalid.slice(0, 8).join(", ")}. Use 11-15 digits including country code.</div>}
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}>Back</button>
-            <button type="button" className="primary-button" onClick={flowGoConnection}><PlugZap size={14}/> Continue to connection</button>
-          </div>
-        </div>
-      )}
-
-      {flowStep === "connection" && (
-        <div className="wa-card wa-stack">
-          <div className="wa-detail-grid">
-            <div><small>Active integration</small><b>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</b></div>
-            <div><small>Connection status</small><b>{flowConnectionLabel}</b></div>
-            <div><small>Connected WhatsApp number</small><b>{selectedBaileys ? (baileysGateway?.me?.id || baileysGateway?.me?.number || "Not connected") : "Managed by existing gateway"}</b></div>
-            <div><small>Session</small><b>{selectedBaileys ? (baileysGateway?.connection || "—") : (existingGateway?.available ? "Online" : "Offline")}</b></div>
-          </div>
-          {selectedBaileys && !baileysConnected && (
-            <div className="wa-qr-wrap" style={{ maxWidth: 320 }}>
-              <div className="wa-detail-label">QR code</div>
-              {qrImage ? <img className="wa-qr-image" src={qrImage} alt="WhatsApp QR code" /> : <div className="wa-qr-placeholder">No QR available yet. Click Connect WhatsApp.</div>}
-            </div>
-          )}
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={() => setFlowStep("contacts")}>Back</button>
-            <button type="button" className="primary-button" onClick={connectBaileys} disabled={qrBusy}><QrCode size={14}/> Connect WhatsApp</button>
-            <button type="button" className="secondary-button" onClick={() => refreshBaileys(true)} disabled={qrBusy}><RefreshCw size={14}/> Refresh Status</button>
-            <button type="button" className="secondary-button" onClick={flowReconnect} disabled={qrBusy}>Reconnect</button>
-            <button type="button" className="secondary-button" onClick={flowGoReview}><Eye size={14}/> Review message</button>
-          </div>
-          <div className="wa-help">Integration options and the QR panel below are unchanged; this step only surfaces their live status.</div>
-        </div>
-      )}
-
-      {flowStep === "review" && (
-        <div className="wa-card wa-stack">
-          <div className="wa-detail-grid">
-            <div><small>Template name</small><b>{flowTemplate?.name || "Custom message"}</b></div>
-            <div><small>Total recipient count</small><b>{flowRecipients.length}</b></div>
-            <div><small>WhatsApp connection status</small><b>{flowConnectionLabel}</b></div>
-            <div><small>Channel</small><b>WhatsApp</b></div>
-          </div>
-          <div><b className="sub-label">Selected recipients</b>
-            <div className="outreach-chip-row">
-              {flowRecipients.length ? flowRecipients.slice(0, 20).map((r) => <span key={r.phone} className="outreach-chip">{r.name || r.phone} · {r.phone}</span>) : <span className="muted">None selected</span>}
-              {flowRecipients.length > 20 && <span className="outreach-chip">+{flowRecipients.length - 20} more</span>}
-            </div>
-          </div>
-          <div><b className="sub-label">Final message preview</b><div className="wa-preview-box"><div className="wa-bubble">{flowPreviewText || "No message"}</div></div></div>
-          {selectedBaileys && !baileysConnected && <div className="wa-status-banner info">WhatsApp Web is disconnected. Connect and scan the QR before sending.</div>}
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={() => setFlowStep("connection")}>Back</button>
-            <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}><EditIcon/> Edit Message</button>
-            <button type="button" className="primary-button" onClick={flowSend} disabled={flowBusy}><Send size={14}/> {flowBusy ? "Sending..." : "Send Messages"}</button>
-          </div>
-        </div>
-      )}
-
-      {flowStep === "results" && (
-        <div className="wa-card wa-stack">
-          {flowDispatch ? <>
-            <div className="wa-job-grid">
-              <div><small>Total selected</small><b>{flowDispatch.total}</b></div>
-              <div><small>Successfully sent</small><b>{flowDispatch.sent}</b></div>
-              <div><small>Failed</small><b>{flowDispatch.failed}</b></div>
-              <div><small>Pending</small><b>{flowDispatch.pending}</b></div>
-            </div>
-            <div className="wa-inline-actions">
-              <button type="button" className="secondary-button" onClick={() => setFlowStep("review")}>Back</button>
-              <button type="button" className="secondary-button" onClick={flowRefresh} disabled={flowBusy}><RefreshCw size={14}/> Refresh results</button>
-              {flowDispatch.failed > 0 && <button type="button" className="primary-button" onClick={flowRetry} disabled={flowBusy}><RefreshCw size={14}/> Retry failed</button>}
-            </div>
-            <div><b className="sub-label">Recipient-wise sending status</b>
-              <div className="wa-recipient-list">
-                {(flowDispatch.results || []).map((r) => (
-                  <div key={r.id} className="wa-recipient-row">
-                    <span><b>{r.contact_name || r.phone}</b><small>{r.phone} · {r.status}{r.error ? ` · ${r.error}` : ""}</small></span>
-                    <Badge tone={r.status === "sent" ? "success" : r.status === "failed" ? "error" : "warn"}>{r.status}</Badge>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className="wa-help">Retry re-sends only failed/pending recipients. Already-sent messages are never repeated (stable idempotency keys).</div>
-          </> : <div className="empty-state"><p>No sending results yet.</p><small>Review and confirm a send to see per-recipient status.</small></div>}
-        </div>
-      )}
-      <div className="wa-divider" />
-
-      <div className="wa-section-title">
-        <div>
-          <h4>WhatsApp Integration</h4>
-          <p>Choose how you want to connect and send WhatsApp messages.</p>
-        </div>
-        {integrationBusy && <span className="muted"><Loader2 size={14} className="spin"/> Saving selection...</span>}
+        ) : <EmptyState icon={Users} title="No contacts yet" hint="Import contacts to start building campaigns."
+          action={<button className="secondary-button" onClick={() => document.querySelector('.wx-card input[type=file]')?.click()}>Import Contacts</button>} />}
       </div>
+    </div>
+  );
 
-      <div className="wa-integration-grid">
-        <button type="button" className={`wa-integration-card ${integration === "existing" ? "selected" : ""}`} onClick={() => selectIntegration("existing")}>
-          <div className="wa-integration-head">
-            <div style={{display:"flex",gap:12}}>
-              <div className="wa-integration-icon"><PlugZap size={18}/></div>
-              <div>
-                <div className="section-kicker">INTEGRATION 1</div>
-                <h4>Existing WhatsApp</h4>
-              </div>
-            </div>
-            <Badge tone={integration === "existing" ? "success" : "neutral"}>{integration === "existing" ? <><CheckCircle size={12}/> Selected</> : "Select"}</Badge>
-          </div>
-          <p>Connect using the existing Meta WhatsApp Cloud API / Wechaty gateway.</p>
-          <div className="wa-meta-list">
-            <span><b>Type:</b> Meta Cloud / Wechaty gateway</span>
-            <span><b>Status:</b> {existingGateway?.available ? "Connected/available" : (existingEnabled ? "Configured but offline" : "Disabled / not configured")}</span>
-            <span><b>Gateway:</b> {waStatus?.gateway_url || status?.existing?.gateway_url || "Not available"}</span>
-          </div>
-          <div className="wa-inline-actions"><span className="secondary-button" style={{pointerEvents:"none"}}>Use Existing Integration</span></div>
-        </button>
-
-        <button type="button" className={`wa-integration-card ${integration === "baileys" ? "selected" : ""}`} onClick={() => selectIntegration("baileys")}>
-          <div className="wa-integration-head">
-            <div style={{display:"flex",gap:12}}>
-              <div className="wa-integration-icon"><QrCode size={18}/></div>
-              <div>
-                <div className="section-kicker">INTEGRATION 2</div>
-                <h4>WhatsApp Web (Baileys)</h4>
-              </div>
-            </div>
-            <Badge tone={integration === "baileys" ? "success" : "neutral"}>{integration === "baileys" ? <><CheckCircle size={12}/> Selected</> : "Select"}</Badge>
-          </div>
-          <p>Connect your WhatsApp account by scanning a QR code.</p>
-          <div className="wa-meta-list">
-            <span><b>Auth:</b> QR-based WhatsApp Web session</span>
-            <span><b>Status:</b> {baileysConnected ? "Connected" : (baileysGateway?.available === false ? "Disconnected / unavailable" : "Not connected")}</span>
-            <span><b>Number:</b> {baileysGateway?.me?.name || baileysGateway?.me?.id || "Not connected"}</span>
-          </div>
-          <div className="wa-inline-actions"><span className="secondary-button" style={{pointerEvents:"none"}}>Use WhatsApp Web</span></div>
-        </button>
-      </div>
-
-      <div className="wa-connection-panel">
-        <div className="wa-connection-head">
-          <div>
-            <h4>{selectedBaileys ? "WhatsApp Web connection" : "Existing integration connection"}</h4>
-            <p className="muted" style={{margin:0}}>{selectedBaileys ? "Manage the Baileys QR session used by the backend sidecar." : "Current Meta/Wechaty gateway configuration and health."}</p>
-          </div>
-          <Badge tone={selectedBaileys ? (baileysConnected ? "success" : (baileysGateway?.available ? "warn" : "error")) : (existingGateway?.available ? "success" : (existingEnabled ? "warn" : "error"))}>
-            {selectedBaileys ? (baileysConnected ? "Connected" : (baileysGateway?.error ? "Error" : "Disconnected")) : (existingGateway?.available ? "Connected" : (existingEnabled ? "Disconnected" : "Not Configured"))}
-          </Badge>
-        </div>
-
-        {!selectedBaileys && (
-          <div className="wa-connection-grid">
-            <div className="wa-detail-grid">
-              <div><small>Connection status</small><b>{existingGateway?.available ? "Online" : "Offline"}</b></div>
-              <div><small>Enabled</small><b>{String(existingEnabled)}</b></div>
-              <div><small>Gateway URL</small><b>{waStatus?.gateway_url || status?.existing?.gateway_url || "—"}</b></div>
-              <div><small>Provider</small><b>{existingGateway?.provider || "meta-cloud / wechaty"}</b></div>
-              <div style={{gridColumn:"1 / -1"}}><small>Configuration / Error</small><b>{existingGateway?.error || (existingEnabled ? "Configured in backend settings" : "WhatsApp is disabled or missing configuration")}</b></div>
-            </div>
-            <div className="wa-muted-card">
-              <b style={{display:"block", color:"var(--ink)", marginBottom:6}}>Existing integration preserved</b>
-              Campaign sends and the `/api/whatsapp/send` flow continue to use the existing Meta/Wechaty integration when this option is selected. No Baileys settings are mixed into this view.
-            </div>
-          </div>
-        )}
-
-        {selectedBaileys && (
-          <div className="wa-connection-grid">
-            <div>
-              {!baileysConnected ? (
-                <div className="wa-stack">
-                  <div className="wa-muted-card">
-                    <b style={{display:"block", color:"var(--ink)", marginBottom:6}}>Connect Your WhatsApp</b>
-                    Scan the QR code using WhatsApp on your mobile device to connect your account. The session is managed by the backend Baileys sidecar.
-                  </div>
-                  <div className="wa-detail-grid">
-                    <div><small>API URL</small><b>{waStatus?.baileys?.api_url || status?.baileys?.api_url || "Not configured"}</b></div>
-                    <div><small>Session</small><b>{baileysGateway?.connection || "disconnected"}</b></div>
-                    <div style={{gridColumn:"1 / -1"}}><small>Status / Error</small><b>{baileysGateway?.error || qrData?.message || "Waiting for QR/authentication"}</b></div>
-                  </div>
-                  <div className="wa-inline-actions">
-                    <button className="primary-button" onClick={connectBaileys} disabled={qrBusy}><QrCode size={14}/> {qrBusy ? "Refreshing..." : "Connect WhatsApp"}</button>
-                    <button className="secondary-button" onClick={() => refreshBaileys(true)} disabled={qrBusy}><RefreshCw size={14}/> Refresh status</button>
-                  </div>
-                </div>
-              ) : (
-                <div className="wa-stack">
-                  <div className="wa-detail-grid">
-                    <div><small>Connected</small><b>Yes</b></div>
-                    <div><small>Account</small><b>{baileysGateway?.me?.name || "WhatsApp Web"}</b></div>
-                    <div><small>Number / ID</small><b>{baileysGateway?.me?.id || "Available"}</b></div>
-                    <div><small>Active jobs</small><b>{baileysGateway?.activeJobs ?? 0}</b></div>
-                  </div>
-                  <div className="wa-inline-actions">
-                    <button className="secondary-button" onClick={() => refreshBaileys(true)} disabled={qrBusy}><RefreshCw size={14}/> Refresh</button>
-                    <button className="secondary-button" onClick={resetBaileysSession} disabled={qrBusy}><WifiOff size={14}/> Reset session</button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="wa-qr-wrap">
-              <div className="wa-detail-label">QR code</div>
-              {qrImage ? <img className="wa-qr-image" src={qrImage} alt="WhatsApp QR code" /> : <div className="wa-qr-placeholder">{baileysConnected ? "Connected. No QR required." : (qrBusy ? "Loading QR..." : "No QR available yet. Click Connect WhatsApp.")}</div>}
-              <div className="wa-help" style={{textAlign:"center"}}>
-                {baileysConnected ? "Session is active. Reset only if you need to link a different phone." : "Open WhatsApp on your phone → Linked devices → Link a device → scan this QR."}
-              </div>
-              {!baileysConnected && <button className="secondary-button" onClick={connectBaileys} disabled={qrBusy}><RefreshCw size={14}/> Refresh QR</button>}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <div className="wa-divider" />
-      <div className="wa-section-title">
-        <div>
-          <h4>Message composer</h4>
-          <p>Send a real message through the selected integration. Baileys supports media payloads; existing integration uses the current text send endpoint.</p>
-        </div>
-        <Badge tone={selectedBaileys ? "success" : "neutral"}>{selectedBaileys ? "Using Baileys" : "Using Existing Integration"}</Badge>
-      </div>
-
-      <div className="wa-composer-grid">
-        <form className="wa-card wa-stack" onSubmit={sendComposerMessage}>
-          <label className="wa-form"><span>Recipient number</span>
-            <input value={composer.to} onChange={(e) => setComposer({ ...composer, to: e.target.value })} placeholder="e.g. 919876543210" />
-          </label>
-          <div className="wa-help">Use country code. Baileys will normalize the JID server-side; existing gateway uses its configured format.</div>
-
-          <div>
-            <div className="wa-detail-label">Message type</div>
-            <div className="wa-segmented">
-              {MEDIA_TYPES.map((type) => (
-                <button key={type} type="button" className={composer.type === type ? "active" : ""} onClick={() => setComposer({ ...composer, type })}>{type}</button>
-              ))}
-            </div>
-            {!selectedBaileys && composer.type !== "text" && <div className="wa-status-banner info">Existing integration send is text-only in this screen. Select WhatsApp Web (Baileys) for media.</div>}
-          </div>
-
-          <label className="wa-form"><span>{composer.type === "text" ? "Message" : "Caption / message"}</span>
-            <textarea rows={composer.type === "text" ? 6 : 4} value={composer.type === "text" ? composer.message : composer.caption} onChange={(e) => setComposer({ ...composer, [composer.type === "text" ? "message" : "caption"]: e.target.value })} placeholder={composer.type === "text" ? "Type your WhatsApp message..." : "Optional caption"} />
-          </label>
-          {composer.type === "text" && <div className="wa-help">{composer.message.length} characters</div>}
-
-          {composer.type !== "text" && (
-            <div className="wa-stack">
-              <label className="wa-form"><span>Media file</span>
-                <input type="file" accept={composer.type === "image" ? "image/*" : composer.type === "video" ? "video/*" : composer.type === "audio" ? "audio/*" : "*/*"} onChange={(e) => onComposerFile(e.target.files?.[0])} />
-              </label>
-              {composer.mediaData && (
-                <div className="wa-preview-box">
-                  <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}>
-                    <small className="muted">{composer.mediaName || "Selected media"}</small>
-                    <button type="button" className="secondary-button" onClick={() => setComposer((c) => ({ ...c, mediaName: "", mediaMime: "", mediaData: "" }))}>Remove</button>
-                  </div>
-                  {composer.type === "image" && <img src={composer.mediaData} alt="Selected media preview" />}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="wa-inline-actions">
-            <button type="button" className="secondary-button" onClick={verifyNumber} disabled={checkBusy || !selectedBaileys}><Phone size={14}/> {checkBusy ? "Checking..." : "Verify Number"}</button>
-            <button type="submit" className="primary-button" disabled={sendBusy}><Send size={14}/> {sendBusy ? "Sending..." : "Send Message"}</button>
-          </div>
-          {!selectedBaileys && <div className="wa-help">Number verification uses the Baileys sidecar endpoint; switch to Baileys to verify numbers before sending.</div>}
-
-          {checkResult && (
-            <div className={`wa-status-banner ${checkResult?.error ? "error" : (checkResult?.exists ? "success" : "info")}`}>
-              {checkResult?.error ? checkResult.error : (checkResult?.exists ? `Number is on WhatsApp (${checkResult?.jid || checkResult?.number || composer.to})` : "Number was checked. No WhatsApp account was confirmed for this value.")}
-            </div>
-          )}
-          {sendResult && (
-            <div className={`wa-status-banner ${sendResult?.error ? "error" : "success"}`}>
-              {sendResult?.error ? sendResult.error : `Message sent. ID: ${sendResult?.id || sendResult?.messageId || "N/A"}${sendResult?.status ? ` • Status: ${sendResult.status}` : ""}`}
-            </div>
-          )}
-        </form>
-
-        <div className="wa-card wa-stack">
-          <div className="panel-heading" style={{padding:0}}><div><div className="section-kicker">DELIVERY CONTEXT</div><h4>Selected integration details</h4></div></div>
-          <div className="wa-detail-grid">
-            <div><small>Active integration</small><b>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</b></div>
-            <div><small>Connection</small><b>{selectedBaileys ? (baileysConnected ? "Connected" : "Disconnected") : (existingGateway?.available ? "Online" : "Offline")}</b></div>
-            <div><small>Text sending</small><b>Supported</b></div>
-            <div><small>Media sending</small><b>{selectedBaileys ? "Supported (Baileys)" : "Not in this screen"}</b></div>
-          </div>
-          <div className="wa-muted-card">
-            <b style={{display:"block", color:"var(--ink)", marginBottom:6}}>Safety / behavior</b>
-            API keys are never exposed to the browser. The frontend calls backend `/api/whatsapp/*` endpoints only. Provider selection is explicit and does not auto-fallback.
-          </div>
-          <div className="wa-muted-card">
-            <b style={{display:"block", color:"var(--ink)", marginBottom:6}}>Bulk messaging</b>
-            Existing campaign/bulk workflow below is preserved. A Baileys bulk job panel is also available and uses the Baileys API when selected.
-          </div>
-        </div>
-      </div>
-
-      <div className="wa-divider" />
-      <div className="wa-section-title">
-        <div>
-          <h4>Bulk messaging & campaigns</h4>
-          <p>Existing outreach campaigns are preserved. For Baileys, you can also start a direct bulk job with progress tracking.</p>
-        </div>
-      </div>
-
-      {selectedBaileys && (
-        <div className="wa-card" style={{marginBottom:12}}>
-          <div className="panel-heading" style={{padding:0, marginBottom:10}}>
-            <div><div className="section-kicker">BAILEYS BULK JOB</div><h4>Send bulk WhatsApp messages</h4></div>
-            <Badge tone={baileysConnected ? "success" : "warn"}>{baileysConnected ? "Baileys connected" : "Baileys not connected"}</Badge>
-          </div>
-          <form className="wa-grid" onSubmit={startBaileysBulk}>
-            <label className="wa-form"><span>Recipients (one per line or comma-separated)</span>
-              <textarea rows={6} value={bulkForm.contacts} onChange={(e) => setBulkForm({ ...bulkForm, contacts: e.target.value })} placeholder={"919876543210\n919812345678"} />
-            </label>
-            <div className="wa-stack">
-              <label className="wa-form"><span>Message</span>
-                <textarea rows={5} value={bulkForm.message} onChange={(e) => setBulkForm({ ...bulkForm, message: e.target.value })} placeholder="Bulk message..." />
-              </label>
-              <label className="wa-form"><span>Delay (ms)</span>
-                <input type="number" min="1000" step="500" value={bulkForm.delayMs} onChange={(e) => setBulkForm({ ...bulkForm, delayMs: e.target.value })} />
-              </label>
-              <div className="wa-help">Uses backend Baileys bulk endpoint (`/api/whatsapp/baileys/messages/bulk`). No API key is exposed in the browser.</div>
-              <div className="wa-inline-actions">
-                <button className="primary-button" disabled={bulkBusy}><Send size={14}/> {bulkBusy ? "Starting..." : "Start Bulk Job"}</button>
-                {bulkJob?.id && <button type="button" className="secondary-button" onClick={cancelBulkJob}>Cancel Job</button>}
-              </div>
-            </div>
+  const Resources = () => (
+    <div className="wx-stack">
+      <SectionHead title="Sales Resources" sub="Sales data imports and daily rate submissions." />
+      <div className="wx-grid-2">
+        <div className="wx-card wx-stack">
+          <div className="wx-card-head"><h4>Import sales chats &amp; catalogues</h4></div>
+          <form onSubmit={importFiles} className="wx-stack">
+            <input type="file" multiple accept=".zip,.pdf,.xlsx,.xls,.csv,.json,.vcf" onChange={(e) => setFiles(Array.from(e.target.files || []))} aria-label="Import sales data" />
+            <small className="muted">ZIP exports and PDF catalogues are stored as unapproved sources until a person reviews them.</small>
+            <button className="primary-button" disabled={busy}><UploadCloud size={14} /> Import sales data</button>
           </form>
-          {bulkResult?.error && <div className="wa-status-banner error">{bulkResult.error}</div>}
-          {bulkJob?.id && (
-            <div style={{marginTop:12}}>
-              <div className="wa-inline-actions" style={{justifyContent:"space-between"}}>
-                <b style={{fontSize:13}}>Job {bulkJob.id}</b>
-                <Badge tone={bulkJob.status === "completed" ? "success" : (bulkJob.status === "failed" ? "error" : "warn")}>{bulkJob.status || "queued"}</Badge>
-              </div>
-              <div className="wa-progress"><span style={{width:`${Math.max(0, Math.min(100, jobProgress))}%`}} /></div>
-              <div className="wa-job-grid">
-                <div><small>Total</small><b>{bulkJob.total || 0}</b></div>
-                <div><small>Sent</small><b>{bulkJob.sent || 0}</b></div>
-                <div><small>Failed</small><b>{bulkJob.failed || 0}</b></div>
-                <div><small>Pending</small><b>{Math.max(0, Number(bulkJob.total || 0) - Number(bulkJob.sent || 0) - Number(bulkJob.failed || 0))}</b></div>
-              </div>
-              {Array.isArray(bulkJob.failedContacts) && bulkJob.failedContacts.length > 0 && (
-                <div className="wa-status-banner error">Failed recipients: {bulkJob.failedContacts.slice(0, 8).join(", ")}{bulkJob.failedContacts.length > 8 ? "…" : ""}</div>
-              )}
-            </div>
-          )}
+          <div className="wx-inline">
+            <button className="secondary-button" onClick={async () => {
+              try { setBusy(true); await request("/bootstrap", { method: "POST" }); notifySuccess("Sample templates and rates are ready"); await loadAll(); }
+              catch (e) { notifyError(e); } finally { setBusy(false); }
+            }} disabled={busy}><Plus size={14} /> Bootstrap samples (admin)</button>
+          </div>
         </div>
-      )}
-
-      <div className="wa-grid">
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">SALES DATA</div><h4>Import chats &amp; catalogues</h4></div></div>
-          <form onSubmit={importFiles}>
-            <input type="file" multiple accept=".zip,.pdf,.xlsx,.xls,.csv,.json,.vcf" onChange={(event) => setFiles(Array.from(event.target.files || []))} />
-            <p className="muted">ZIP exports and PDF catalogues are stored as unapproved sources until a person reviews them.</p>
-            <button className="primary-button" disabled={busy}><UploadCloud size={14}/> Import sales data</button>
-          </form>
-        </div>
-
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">DAILY RATES</div><h4>Submit a rate</h4></div></div>
+        <div className="wx-card wx-stack">
+          <div className="wx-card-head"><h4>Daily rate submission</h4></div>
           <form onSubmit={submitRate} className="wa-form">
             <label>Product
-              <select value={rateForm.product_id} onChange={(event) => setRateForm({ ...rateForm, product_id: event.target.value })} required>
+              <select value={rateForm.product_id} onChange={(e) => setRateForm({ ...rateForm, product_id: e.target.value })} required>
                 <option value="">Select product</option>
                 {products.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-                {rates.map((rate) => <option key={`all-${rate.id}`} value={rate.product_id}>{rate.product_name || `Product ${rate.product_id}`}</option>)}
+                {rates.map((r) => <option key={`all-${r.id}`} value={r.product_id}>{r.product_name || `Product ${r.product_id}`}</option>)}
               </select>
             </label>
-            <label>Rate (INR / kg)<input type="number" min="1" step="0.01" value={rateForm.rate} onChange={(event) => setRateForm({ ...rateForm, rate: event.target.value })} required /></label>
-            <label>Effective date<input type="date" value={rateForm.effective_date} onChange={(event) => setRateForm({ ...rateForm, effective_date: event.target.value })} /></label>
-            <label>Notes<input value={rateForm.notes} onChange={(event) => setRateForm({ ...rateForm, notes: event.target.value })} /></label>
-            <button className="primary-button" disabled={busy}><Send size={14}/> Submit for approval</button>
-          </form>
-          <div className="wa-list">
-            {rates.slice(0, 12).map((rate) => (
-              <div key={rate.id} className="wa-row">
-                <span><b>{rate.product_name || `Product ${rate.product_id}`}</b><small>₹{rate.rate}/{rate.unit} • {rate.effective_date} • {rate.status}</small></span>
-                {rate.status === "pending" && <span className="button-row"><button className="secondary-button" onClick={() => reviewRate(rate.id, "approved")}>Approve</button><button className="secondary-button" onClick={() => reviewRate(rate.id, "rejected")}>Reject</button></span>}
-              </div>
-            ))}
-            {!rates.length && <small className="muted">No rates yet. Bootstrap samples or submit a rate.</small>}
-          </div>
-        </div>
-
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">SMART TEMPLATES</div><h4>Template studio</h4></div></div>
-          <form onSubmit={saveTemplate} className="wa-form">
-            <label>Name<input value={templateForm.name} onChange={(event) => setTemplateForm({ ...templateForm, name: event.target.value })} required /></label>
-            <label>Category<input value={templateForm.category} onChange={(event) => setTemplateForm({ ...templateForm, category: event.target.value })} /></label>
-            <label>Message body<textarea rows="6" value={templateForm.body} onChange={(event) => setTemplateForm({ ...templateForm, body: event.target.value })} placeholder="Namaste {name} ji, today's rate for {product} is {rate}. Catalogue: {catalog_url}" required /></label>
-            <div className="button-row">
-              <button className="primary-button" disabled={busy}><Check size={14}/> {editingTemplate ? "Update" : "Save draft"}</button>
-              {editingTemplate && <button type="button" className="secondary-button" onClick={() => { setEditingTemplate(0); setTemplateForm(emptyTemplate); }}>Cancel</button>}
+            <div className="wx-form-grid">
+              <label>Rate (INR / kg)<input type="number" min="1" step="0.01" value={rateForm.rate} onChange={(e) => setRateForm({ ...rateForm, rate: e.target.value })} required /></label>
+              <label>Effective date<input type="date" value={rateForm.effective_date} onChange={(e) => setRateForm({ ...rateForm, effective_date: e.target.value })} /></label>
             </div>
+            <label>Notes<input value={rateForm.notes} onChange={(e) => setRateForm({ ...rateForm, notes: e.target.value })} /></label>
+            <button className="primary-button" disabled={busy}><Send size={14} /> Submit for approval</button>
           </form>
+        </div>
+      </div>
+      <div className="wx-card wx-stack">
+        <div className="wx-card-head"><h4>Rate history</h4><span className="muted">{rates.length} rates</span></div>
+        {rates.length ? (
           <div className="wa-list">
-            {templates.map((template) => (
-              <div key={template.id} className="wa-row">
-                <span><b>{template.name}</b><small>{template.status} • v{template.version} • {template.category}</small></span>
+            {rates.slice(0, 12).map((r) => (
+              <div key={r.id} className="wa-row">
+                <span><b>{r.product_name || `Product ${r.product_id}`}</b><small>₹{r.rate}/{r.unit} · {r.effective_date} · {r.status}</small></span>
                 <span className="button-row">
-                  <button className="secondary-button" onClick={() => editTemplate(template)}><EditIcon/></button>
-                  <button className="secondary-button" onClick={() => previewTemplate(template.id)}><Eye size={14}/></button>
-                  {template.status !== "approved" && <button className="secondary-button" onClick={() => approveTemplate(template.id)}>Approve</button>}
+                  {r.status === "pending" && <>
+                    <button className="secondary-button" onClick={() => reviewRate(r.id, "approved")}>Approve</button>
+                    <button className="secondary-button" onClick={() => reviewRate(r.id, "rejected")}>Reject</button>
+                  </>}
+                  <Badge tone={toneForState(r.status)}>{r.status}</Badge>
                 </span>
               </div>
             ))}
           </div>
-        </div>
+        ) : <EmptyState icon={Database} title="No rates yet" hint="Submit a daily rate or bootstrap samples." />}
+      </div>
+    </div>
+  );
 
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">CONTACT APPROVAL</div><h4>Sales contacts</h4></div></div>
-          <div className="wa-list">
-            {pendingContacts.slice(0, 10).map((contact) => (
-              <div key={contact.id} className="wa-row">
-                <span><b>{contact.company || contact.contact_name || contact.phone}</b><small>{contact.phone} • {contact.segment || "new"} • {contact.source || "import"}</small></span>
-                <button className="secondary-button" onClick={() => approveContact(contact.id)}>Approve</button>
-              </div>
-            ))}
-            {!pendingContacts.length && <small className="muted">No pending contacts. Imported sales data appears here for review.</small>}
-          </div>
-          <div className="wa-subhead"><Users size={14}/> Approved contacts ({contacts.length})</div>
-          <div className="wa-list">
-            {contacts.slice(0, 8).map((contact) => (
-              <label key={contact.id} className="wa-check">
-                <input type="checkbox" checked={selectedContactIds.includes(contact.id)} onChange={() => toggleId("contact_ids", contact.id)} />
-                <span><b>{contact.company || contact.phone}</b><small>{contact.phone}</small></span>
-              </label>
-            ))}
-          </div>
+  return (
+    <section className="panel studio-panel outreach-whatsapp wx-shell">
+      <div className="wx-top">
+        <div>
+          <div className="section-kicker">OUTREACH / WHATSAPP AUTOMATION</div>
+          <h3>WhatsApp Automation</h3>
+        </div>
+        <div className="wx-inline">
+          <button className="wx-conn-chip" onClick={() => setTab("connection")} aria-label="WhatsApp connection status">
+            <span className={`wx-dot ${connectionTone}`} /> {connectionShort}{connectedNumber ? ` · ${connectedNumber}` : ""}
+          </button>
+          <button className="icon-button" onClick={loadAll} aria-label="Refresh" title="Refresh"><RefreshCw size={16} className={busy ? "spin" : ""} /></button>
         </div>
       </div>
 
-      <div className="wa-grid wa-grid-bottom">
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">CAMPAIGN BUILDER</div><h4>Create &amp; approve</h4></div></div>
-          <form onSubmit={createCampaign} className="wa-form">
-            <label>Campaign name<input value={campaignForm.name} onChange={(event) => setCampaignForm({ ...campaignForm, name: event.target.value })} placeholder="Daily rate blast" required /></label>
-            <label>Template
-              <select value={campaignForm.template_id} onChange={(event) => setCampaignForm({ ...campaignForm, template_id: event.target.value })} required>
-                <option value="">Select approved template</option>
-                {approvedTemplates.map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
-              </select>
-            </label>
-            <div className="wa-subhead">Approved rates to include</div>
-            <div className="wa-list compact">
-              {approvedRates.map((rate) => (
-                <label key={rate.id} className="wa-check">
-                  <input type="checkbox" checked={selectedRateIds.includes(rate.id)} onChange={() => toggleId("rate_ids", rate.id)} />
-                  <span><b>{rate.product_name || rate.product_id}</b><small>₹{rate.rate}/{rate.unit}</small></span>
+      <div className="wx-tabs" role="tablist" aria-label="WhatsApp Automation sections">
+        {TABS.map(([key, label, Icon]) => (
+          <button key={key} type="button" role="tab" aria-selected={tab === key} className={`wx-tab ${tab === key ? "active" : ""}`} onClick={() => setTab(key)}>
+            <Icon size={15} /> {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="wx-body">
+        {/* Render helpers (called inline, not mounted as components) so the
+            editor keeps focus on every keystroke. */}
+        {tab === "overview" && Overview()}
+        {tab === "send" && SendMessage()}
+        {tab === "campaigns" && Campaigns()}
+        {tab === "templates" && Templates()}
+        {tab === "contacts" && ContactsSection()}
+        {tab === "connection" && Connection()}
+        {tab === "resources" && Resources()}
+      </div>
+
+      {tplForm && (
+        <div className="modal-overlay" onClick={() => setTplForm(null)}>
+          <div className="modal-content wx-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h2>{tplForm.id ? "Edit Template" : "Add New Template"}</h2>
+              <button className="icon-button" onClick={() => setTplForm(null)} aria-label="Close"><X size={20} /></button>
+            </div>
+            <form className="modal-body wx-stack" onSubmit={saveTplForm}>
+              <div className="wx-form-grid">
+                <label className="wa-form"><span>Template name (required)</span><input value={tplForm.name || ""} onChange={(e) => setTplForm({ ...tplForm, name: e.target.value })} maxLength={128} required /></label>
+                <label className="wa-form"><span>Category</span>
+                  <select value={tplForm.category || "Other"} onChange={(e) => setTplForm({ ...tplForm, category: e.target.value })}>{TPL_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}</select>
                 </label>
-              ))}
-              {!approvedRates.length && <small className="muted">Approve a rate before creating a campaign.</small>}
-            </div>
-            <button className="primary-button" disabled={busy || !approvedTemplates.length}><MessageCircle size={14}/> Create review campaign</button>
-          </form>
-
-          {selectedCampaign && (
-            <div className="wa-preview">
-              <div className="wa-subhead"><BarChart3 size={14}/> {selectedCampaign.name} • {selectedCampaign.status}</div>
-              <div className="button-row">
-                {selectedCampaign.status === "pending_review" && <button className="primary-button" onClick={() => campaignAction(selectedCampaign.id, "approve")}>Approve campaign</button>}
-                {selectedCampaign.status === "approved" && <button className="primary-button" onClick={() => campaignAction(selectedCampaign.id, "send")}>Send WhatsApp</button>}
               </div>
-              {selectedCampaign.messages?.slice(0, 6).map((message) => (
-                <details key={message.id} className="wa-message">
-                  <summary>{message.company || message.name} • {message.status}</summary>
-                  <pre>{message.rendered_body}</pre>
-                  <div className="wa-links">
-                    {message.links?.catalog && <a href={message.links.catalog} target="_blank" rel="noreferrer">Catalogue link</a>}
-                    {message.links?.profile && <a href={message.links.profile} target="_blank" rel="noreferrer">Profile link</a>}
-                  </div>
-                </details>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="wa-card">
-          <div className="panel-heading"><div><div className="section-kicker">TRACKING</div><h4>Campaign results</h4></div></div>
-          <div className="wa-list">
-            {campaigns.map((campaign) => (
-              <button key={campaign.id} className={`wa-row selectable ${selectedCampaign?.id === campaign.id ? "active" : ""}`} onClick={async () => setSelectedCampaign(await request(`/campaigns/${campaign.id}`))}>
-                <span><b>{campaign.name}</b><small>{campaign.status} • {campaign.sent_count}/{campaign.total} sent • {campaign.read_count} read</small></span>
-                <span className="outreach-chip">{campaign.delivered_count} delivered</span>
-              </button>
-            ))}
-            {!campaigns.length && <small className="muted">No campaigns yet.</small>}
+              <label className="wa-form"><span>Channel</span>
+                <select value={tplForm.channel || "whatsapp"} onChange={(e) => setTplForm({ ...tplForm, channel: e.target.value })}>
+                  <option value="whatsapp">WhatsApp</option><option value="email">Email</option>
+                </select>
+              </label>
+              <label className="wa-form"><span>Message content (required)</span>
+                <textarea rows={7} value={tplForm.body || ""} onChange={(e) => setTplForm({ ...tplForm, body: e.target.value })} placeholder="Hi {{CONTACT_NAME}}, here is an update from {{COMPANY_NAME}} 🎉" required />
+              </label>
+              <div className="tpl-insert-row">
+                {FLOW_VARIABLES.map((v) => <button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={() => setTplForm({ ...tplForm, body: `${tplForm.body || ""}${v}` })}>{v}</button>)}
+                {FLOW_EMOJIS.map((emoji) => <button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={() => setTplForm({ ...tplForm, body: `${tplForm.body || ""}${emoji}` })} aria-label={`Insert ${emoji}`}>{emoji}</button>)}
+              </div>
+              <div className="wx-inline">
+                <button className="primary-button" type="submit" disabled={tplBusy}><Check size={14} /> {tplBusy ? "Saving..." : "Save Template"}</button>
+                <button className="secondary-button" type="button" onClick={() => setTplForm(null)}>Cancel</button>
+              </div>
+            </form>
           </div>
-
-          {preview && (
-            <div className="wa-preview">
-              <div className="wa-subhead"><Eye size={14}/> Template preview</div>
-              <pre>{preview.rendered_body}</pre>
-            </div>
-          )}
         </div>
-      </div>
+      )}
+
+      {tplPreview && (
+        <div className="modal-overlay" onClick={() => setTplPreview(null)}>
+          <div className="modal-content wx-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h2>{tplPreview.name}</h2><button className="icon-button" onClick={() => setTplPreview(null)} aria-label="Close"><X size={20} /></button></div>
+            <div className="modal-body wx-stack">
+              <div className="outreach-chip-row"><span className="outreach-chip">{tplPreview.category || "General"}</span><span className="outreach-chip">WhatsApp</span></div>
+              <div className="wa-preview-box"><div className="wa-bubble">{tplPreview.body || "No content"}</div></div>
+              <div className="wx-inline"><button className="primary-button" onClick={() => { selectTpl(tplPreview, "send"); setTplPreview(null); }}>Select Template</button></div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {confirm && (
+        <div className="modal-overlay" onClick={() => setConfirm(null)}>
+          <div className="modal-content wx-modal wx-confirm" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header"><h2>{confirm.title}</h2><button className="icon-button" onClick={() => setConfirm(null)} aria-label="Close"><X size={20} /></button></div>
+            <div className="modal-body wx-stack">
+              <p className="muted" style={{ margin: 0 }}>{confirm.message}</p>
+              <div className="wx-inline">
+                <button className={confirm.danger ? "wx-danger-button" : "primary-button"} onClick={runConfirm}>{confirm.label || "Confirm"}</button>
+                <button className="secondary-button" onClick={() => setConfirm(null)}>Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
-
-function SparklesIcon() { return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><path d="m12 3 1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3Z"/><path d="M19 15l.9 2.1 2.1.9-2.1.9-.9 2.1-.9-2.1-2.1-.9 2.1-.9.9-2.1Z"/></svg>; }
-function EditIcon() { return <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>; }
-
-function settingsEnabled(status){ return Boolean(status?.enabled); }
