@@ -1,0 +1,33 @@
+# Cloud Build config: BUILD + PUSH ONLY.
+# Deployment is deliberately NOT a step here — see
+# docs/SINGLE_SERVICE_DEPLOYMENT.md. No production resources are changed by
+# running this config; it only publishes an image to Artifact Registry.
+#
+#   gcloud builds submit --config deploy/single-service/cloudbuild.single.yaml \
+#     --substitutions=_IMAGE_TAG=$(git rev-parse --short HEAD) --project PROJECT
+steps:
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - build
+      - "-f"
+      - "deploy/single-service/Dockerfile"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}"
+      - "."
+
+  - name: "gcr.io/cloud-builders/docker"
+    args:
+      - push
+      - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}"
+
+images:
+  - "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_AR_REPOSITORY}/${_SERVICE}:${_IMAGE_TAG}"
+
+substitutions:
+  _REGION: "asia-south1"
+  _AR_REPOSITORY: "sales-pipeline"
+  _SERVICE: "kalisoft-sales-single"
+  _IMAGE_TAG: "latest"
+
+options:
+  logging: CLOUD_LOGGING_ONLY

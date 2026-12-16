@@ -1,0 +1,99 @@
+# Nginx configuration for the single-container Cloud Run service.
+# Rendered by entrypoint.sh with envsubst (${INGRESS_PORT}, ${MAX_BODY}) into
+# /etc/nginx/nginx.conf. Do not edit the rendered file in the image.
+#
+# Cloud Run forwards ONLY ${PORT} to this container. FastAPI (:8000) and the
+# Baileys API (:3001) are container-internal; there is intentionally NO
+# location/proxy_pass for :3001 anywhere in this file.
+
+worker_processes 1;
+pid /run/nginx.pid;
+error_log /dev/stderr warn;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log /dev/stdout;
+    sendfile on;
+    keepalive_timeout 65s;
+    # Match FastAPI's MAX_REQUEST_BYTES guardrail (default 1 MiB). If you raise
+    # MAX_REQUEST_BYTES, raise MAX_BODY here too.
+    client_max_body_size ${MAX_BODY};
+    # Keep //api/email/google/callback intact for the OAuth bridge in main.py.
+    merge_slashes off;
+    server_tokens off;
+
+    upstream fastapi {
+        server 127.0.0.1:8000;
+        keepalive 16;
+    }
+
+    server {
+        listen ${INGRESS_PORT};
+        listen [::]:${INGRESS_PORT} ipv6only=on;
+        server_name _;
+        root /app/sales_fastapi/static;
+        index index.html;
+
+        # Liveness of the ingress container itself (independent of the backend).
+        location = /_nginx_health {
+            access_log off;
+            return 200 "ok\n";
+        }
+
+        # Startup/health probe reaching FastAPI. NOTE: /api/health currently
+        # returns 200 even when the DB is degraded (system.py:54-68).
+        location = /_health {
+            proxy_pass http://fastapi/api/health;
+            proxy_set_header Host $host;
+            proxy_read_timeout 10s;
+        }
+
+        # Vite build output: base "/static/" (vite.config.js:7), including
+        # /static/assets/* and /static/*.png.
+        location ^~ /static/assets/ {
+            alias /app/sales_fastapi/static/assets/;
+            try_files $uri =404;
+            expires 1y;
+            add_header Cache-Control "public, immutable";
+            add_header X-Content-Type-Options nosniff always;
+        }
+
+        location /static/ {
+            alias /app/sales_fastapi/static/;
+            try_files $uri =404;
+            add_header X-Content-Type-Options nosniff always;
+        }
+
+        # All ~220 FastAPI routes, OAuth callback, webhooks, tracking pixels.
+        # No PUT stripping: routers/erp.py has @router.put("/settings").
+        location /api/ {
+            proxy_pass http://fastapi;
+            proxy_http_version 1.1;
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto https;
+            proxy_set_header Connection "";
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 600s;
+            proxy_send_timeout 600s;
+        }
+
+        # Docs are disabled when ENV=production; harmless to proxy otherwise.
+        location ~ ^/(docs|redoc|openapi\.json)$ {
+            proxy_pass http://fastapi;
+            proxy_set_header Host $host;
+        }
+
+        # SPA entry point. The app is tab-state based (no client-side router),
+        # but keep the fallback so query-param callbacks (e.g. ?gmail=) work.
+        location / {
+            try_files $uri $uri/ /index.html;
+        }
+    }
+}

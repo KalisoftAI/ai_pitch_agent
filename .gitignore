@@ -24,6 +24,9 @@ venv/
 # Node frontend dependencies
 node_modules/
 
+# Baileys WhatsApp Web session (contains credentials)
+auth_info_baileys/
+
 # Django build/runtime artifacts
 staticfiles/
 /media/

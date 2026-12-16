@@ -227,9 +227,24 @@ class WhatsAppSendIn(BaseModel):
 
 
 # ---------- Wechaty gateway / WhatsApp ----------
+class WhatsAppMediaIn(BaseModel):
+    type: str = Field(default="image", max_length=32)
+    source: Optional[str] = Field(default=None, max_length=32)
+    value: Optional[str] = Field(default=None)
+    url: Optional[str] = None
+    path: Optional[str] = None
+    base64: Optional[str] = None
+    mimetype: Optional[str] = Field(default=None, max_length=128)
+    fileName: Optional[str] = Field(default=None, max_length=255)
+    caption: Optional[str] = Field(default=None, max_length=4096)
+
+
 class WhatsAppSendRequest(BaseModel):
     to: str = Field(..., min_length=1, max_length=128)
-    text: str = Field(..., min_length=1, max_length=4096)
+    text: str = Field(default="", max_length=4096)
+    message: Optional[str] = Field(default=None, max_length=4096)
+    media: Optional[WhatsAppMediaIn] = None
+    integration: Optional[str] = Field(default=None, max_length=32)
 
 
 class WhatsAppSendResponse(BaseModel):
@@ -238,6 +253,7 @@ class WhatsAppSendResponse(BaseModel):
     to: str
     status: str
     provider: str = ""
+    integration: str = ""
 
 
 class WhatsAppInbound(BaseModel):

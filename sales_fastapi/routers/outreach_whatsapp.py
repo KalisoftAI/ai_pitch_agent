@@ -33,6 +33,7 @@ from ..models import (
 from ..pipeline_templates import CATALOGUE_LINK, PROFILE_LINK
 from ..security import get_current_user, require_admin
 from ..wechaty import WechatyGateway, verify_webhook_signature
+from ..whatsapp_integration import BAILEYS, BaileysGateway, get_selected_integration
 
 router = APIRouter(prefix="/outreach-whatsapp", tags=["outreach-whatsapp"])
 
@@ -431,10 +432,24 @@ def status(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    gateway = WechatyGateway()
+    existing_gateway = WechatyGateway()
+    selected = get_selected_integration(db, user.id)
+    baileys = BaileysGateway()
     return {
         "enabled": settings.WHATSAPP_ENABLED,
-        "gateway": gateway.health(),
+        "gateway": existing_gateway.health(),
+        "integration": selected,
+        "selected_integration": selected,
+        "existing": {
+            "enabled": settings.WHATSAPP_ENABLED,
+            "gateway_url": existing_gateway.base_url,
+            "gateway": existing_gateway.health(),
+        },
+        "baileys": {
+            "configured": baileys.configured,
+            "api_url": baileys.base_url,
+            "gateway": baileys.health(),
+        },
         "templates": db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count(),
         "campaigns": db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count(),
         "messages": db.query(OutreachWhatsAppMessage).filter(OutreachWhatsAppMessage.user_id == user.id).count(),
@@ -966,13 +981,14 @@ def send_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    if not settings.WHATSAPP_ENABLED:
-        raise HTTPException(status_code=503, detail="WhatsApp channel is disabled")
     campaign = db.get(OutreachWhatsAppCampaign, campaign_id)
     if campaign is None or campaign.user_id != user.id:
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "approved":
         raise HTTPException(status_code=409, detail="Campaign must be approved before sending")
+    integration = get_selected_integration(db, user.id)
+    if integration != BAILEYS and not settings.WHATSAPP_ENABLED:
+        raise HTTPException(status_code=503, detail="WhatsApp channel is disabled")
     messages = (
         db.query(OutreachWhatsAppMessage)
         .filter(
@@ -981,7 +997,9 @@ def send_campaign(
         )
         .all()
     )
-    gateway = WechatyGateway()
+    gateway = BaileysGateway() if integration == BAILEYS else WechatyGateway()
+    if integration == BAILEYS and not gateway.configured:
+        raise HTTPException(status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)")
     sent = failed = 0
     for message in messages:
         if not message.phone:
@@ -991,12 +1009,23 @@ def send_campaign(
             failed += 1
             continue
         try:
-            result = gateway.send_text(message.phone, message.rendered_body)
-            message.provider_id = str(result.get("id", ""))
-            message.status = "sent"
-            message.sent_at = _now()
-            message.error = ""
-            sent += 1
+            if integration == BAILEYS:
+                result = gateway.send_text(
+                    message.phone,
+                    message.rendered_body,
+                    idempotency_key=f"outreach-whatsapp-message-{message.id}",
+                )
+            else:
+                result = gateway.send_text(message.phone, message.rendered_body)
+            message.provider_id = str(result.get("messageId") or result.get("id", ""))
+            message.status = "sent" if result.get("success", True) else "failed"
+            message.sent_at = _now() if message.status == "sent" else None
+            message.error = "" if message.status == "sent" else str(result.get("error") or "Send failed")[:512]
+            if message.status == "sent":
+                sent += 1
+            else:
+                message.failed_at = _now()
+                failed += 1
         except Exception as exc:  # noqa: BLE001 - gateway failure is per-message
             message.status = "failed"
             message.error = f"{type(exc).__name__}: {exc}"[:512]
