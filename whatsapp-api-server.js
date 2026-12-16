@@ -283,6 +283,30 @@ function normalizeJid(input) {
   return `${digits}@s.whatsapp.net`;
 }
 
+/**
+ * USync's LID protocol returns attrs.val, which may be a bare LID user,
+ * "<user>@lid" or "<user>:<device>@lid". Normalise to a Baileys send JID.
+ */
+function lidJidFrom(value) {
+  if (!value || typeof value !== 'string') return null;
+  const user = String(value).trim().split('@')[0].split(':')[0];
+  if (!/^\d{5,}$/.test(user)) return null;
+  return `${user}@lid`;
+}
+
+/**
+ * Since Dec 2026 WhatsApp rejects prekey/usync IQs for phone-number (PN) JIDs
+ * with `<error code="400" text="bad-request"/>`. `onWhatsApp()` uses the USync
+ * LID protocol, so use the returned LID JID for sending when available.
+ */
+function resolveSendJid(pnJid, verification, forcePn) {
+  if (forcePn || !pnJid.endsWith('@s.whatsapp.net')) return pnJid;
+  const candidate =
+    lidJidFrom(verification?.lid) ||
+    (String(verification?.jid || '').endsWith('@lid') ? lidJidFrom(verification.jid) : null);
+  return candidate || pnJid;
+}
+
 // ---------------------------------------------------------------------------
 // Media resolution -> Baileys WAMediaUpload (Buffer | { url })
 // ---------------------------------------------------------------------------
@@ -392,27 +416,39 @@ async function sendOne(body, resolvedMedia, jobId = null) {
   const { kind, content } = buildContent(body, resolvedMedia);
   assertConnected();
 
+  let verification = null;
   if (body.options?.verifyNumber !== false && jid.endsWith('@s.whatsapp.net')) {
-    let result;
     try {
-      [result] = await runtime.sock.onWhatsApp(jid);
+      [verification] = await runtime.sock.onWhatsApp(jid);
     } catch (err) {
       if (isSessionError(err)) {
         throw new ApiError('SESSION_CORRUPT', 'Session crypto error ("Bad MAC"/decrypt). Clear auth and re-scan QR.', 503, false);
       }
-      throw new ApiError('NUMBER_CHECK_FAILED', `Unable to verify number on WhatsApp: ${err.message}`, 502, true);
+      throw new ApiError(
+        'NUMBER_CHECK_FAILED',
+        `Unable to verify ${jid} on WhatsApp (code=${err?.data ?? 'n/a'}, text=${err.message})`,
+        502,
+        true,
+        err.message,
+      );
     }
-    if (!result?.exists) throw new ApiError('NOT_ON_WHATSAPP', `${jid} is not registered on WhatsApp`, 422);
+    if (!verification?.exists) throw new ApiError('NOT_ON_WHATSAPP', `${jid} is not registered on WhatsApp`, 422);
   }
+
+  // WhatsApp now addresses many accounts by LID; sending to the PN JID triggers
+  // a 400 "bad-request" on the encrypt/usync IQ. onWhatsApp() resolves the LID.
+  const primaryJid = resolveSendJid(jid, verification, body.options?.usePnJid === true);
+  const fallbackJid = primaryJid === jid ? lidJidFrom(verification?.lid) : jid;
+  let currentJid = primaryJid;
 
   const maxRetries = Math.max(0, Math.min(5, Number(body.options?.retries ?? CONFIG.maxRetries)));
   let lastError;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const sent = await runtime.sock.sendMessage(jid, content);
+      const sent = await runtime.sock.sendMessage(currentJid, content);
       const messageId = sent?.key?.id || null;
       if (messageId) {
-        runtime.sentMessageIds.set(messageId, { jid, jobId });
+        runtime.sentMessageIds.set(messageId, { jid: currentJid, jobId });
         // Bound the receipt-correlation map (oldest entries are useless anyway).
         if (runtime.sentMessageIds.size > 10000) {
           runtime.sentMessageIds.delete(runtime.sentMessageIds.keys().next().value);
@@ -421,7 +457,7 @@ async function sendOne(body, resolvedMedia, jobId = null) {
       const payload = {
         success: true,
         messageId,
-        jid,
+        jid: currentJid,
         type: kind,
         hasMedia: Boolean(resolvedMedia),
         caption: content.caption ?? null,
@@ -431,8 +467,16 @@ async function sendOne(body, resolvedMedia, jobId = null) {
       return payload;
     } catch (err) {
       lastError = err;
+      const text = String(err?.message || err);
+      // Never swallow the original WhatsApp/Baileys error: log it with context.
+      log(`❌ sendOne failed: jid=${currentJid} attempt=${attempt + 1} code=${err?.data ?? 'n/a'} text=${text}`);
       if (isSessionError(err)) {
-        throw new ApiError('SESSION_CORRUPT', 'Session crypto error ("Bad MAC"/decrypt). Clear auth and re-scan QR.', 503, false, err.message);
+        throw new ApiError('SESSION_CORRUPT', 'Session crypto error ("Bad MAC"/decrypt). Clear auth and re-scan QR.', 503, false, text);
+      }
+      // bad-request on the PN JID is the LID addressing issue; swap JIDs once.
+      if (/bad-request/i.test(text) && fallbackJid && currentJid !== fallbackJid) {
+        log(`↔️  retrying with alternate JID ${fallbackJid} (original ${jid})`);
+        currentJid = fallbackJid;
       }
       if (attempt < maxRetries) await delay(1000 * (attempt + 1));
     }
@@ -441,7 +485,14 @@ async function sendOne(body, resolvedMedia, jobId = null) {
   if (/429|too many/i.test(msg)) {
     throw new ApiError('RATE_LIMITED', msg, 429, true);
   }
-  throw new ApiError('SEND_FAILED', msg, 502, true);
+  const code = lastError?.data ?? 'n/a';
+  throw new ApiError(
+    'SEND_FAILED',
+    `WhatsApp send failed for ${currentJid} (original ${jid}, code=${code}, text=${msg})`,
+    502,
+    true,
+    `jid=${currentJid}; original=${jid}; code=${code}; text=${msg}`,
+  );
 }
 
 // ---------------------------------------------------------------------------

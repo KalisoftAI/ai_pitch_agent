@@ -106,6 +106,10 @@ class BaileysGateway:
                 if isinstance(payload, dict):
                     err = payload.get("error") or {}
                     detail = err.get("message") or payload.get("detail") or detail
+                    # Keep the sidecar's original diagnostics (jid / IQ code / text)
+                    # visible instead of collapsing everything into a generic 502.
+                    if err.get("details"):
+                        detail = f"{detail} | {err['details']}"
             except ValueError:
                 pass
             raise RuntimeError(f"Baileys API {response.status_code}: {detail}")
