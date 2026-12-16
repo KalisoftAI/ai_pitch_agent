@@ -51,6 +51,8 @@ spec:
             limits:
               cpu: "2"
               memory: 2Gi
+          # supervisord starts baileys (priority 10) before fastapi (20) and
+          # nginx (30), so the sidecar is up before any integration health check.
           startupProbe:
             httpGet:
               path: /_health
@@ -59,10 +61,20 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /_nginx_health
+              port: 8080
+            periodSeconds: 30
+            timeoutSeconds: 3
+            failureThreshold: 3
           env:
             # --- ingress / runtime -------------------------------------------
             - name: PORT
               value: "8080"
+            # FastAPI -> Baileys sidecar, inside this same container.
+            - name: BAILEYS_API_URL
+              value: "http://127.0.0.1:3001"
             - name: AUTH_BACKEND
               value: gcs
             - name: GCS_AUTH_BUCKET

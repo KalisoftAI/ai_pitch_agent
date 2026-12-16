@@ -32,6 +32,15 @@ jobs:
       allowed_hosts: ${{ steps.map.outputs.allowed_hosts }}
       frontend_url: ${{ steps.map.outputs.frontend_url }}
       graph_chat_enabled: ${{ steps.map.outputs.graph_chat_enabled }}
+      dockerfile: ${{ steps.map.outputs.dockerfile }}
+      min_instances: ${{ steps.map.outputs.min_instances }}
+      concurrency: ${{ steps.map.outputs.concurrency }}
+      cpu: ${{ steps.map.outputs.cpu }}
+      memory: ${{ steps.map.outputs.memory }}
+      timeout: ${{ steps.map.outputs.timeout }}
+      cpu_throttling: ${{ steps.map.outputs.cpu_throttling }}
+      execution_environment: ${{ steps.map.outputs.execution_environment }}
+      auth_bucket: ${{ steps.map.outputs.auth_bucket }}
       gmail_kalisoftai: ${{ steps.map.outputs.gmail_kalisoftai }}
       gmail_kalika: ${{ steps.map.outputs.gmail_kalika }}
       gmail_kalika2: ${{ steps.map.outputs.gmail_kalika2 }}
@@ -54,17 +63,26 @@ jobs:
           fi
           case "${GITHUB_REF_NAME}" in
             main)
-              ENV=production; DEPLOY_ENV=prod; SVC=kalisoft-sales; APP=production; MAX=3
+              # Single-container production image (Nginx + FastAPI + Baileys).
+              # min=1/max=1/concurrency=1 + CPU always allocated keeps ONE
+              # persistent WhatsApp Web session. The GCS auth backend survives
+              # instance restarts; no VM/Compute Engine is used.
+              ENV=production; DEPLOY_ENV=prod; SVC=kalisoft-sales; APP=production; MAX=1
+              DOCKERFILE=deploy/single-service/Dockerfile; MIN=1; CONCURRENCY=1
+              CPU=2; MEM=2Gi; TIMEOUT=600; THROTTLE=--no-cpu-throttling; EXEC_ENV=gen2
               FE="${{ vars.FRONTEND_URL }}"; CORS="${{ vars.CORS_ORIGINS }}"; HOSTS="${{ vars.ALLOWED_HOSTS }}"
               GRAPH_CHAT=false
               ;;
             DEV)
               ENV=development; DEPLOY_ENV=dev; SVC=kalisoft-sales-dev; APP=development; MAX=1
+              DOCKERFILE=Dockerfile.sales; MIN=0; CONCURRENCY=80
+              CPU=1; MEM=1Gi; TIMEOUT=900; THROTTLE=--cpu-throttling; EXEC_ENV=""
               FE="${{ vars.FRONTEND_URL_DEV }}"; CORS="${{ vars.CORS_ORIGINS_DEV }}"; HOSTS="${{ vars.ALLOWED_HOSTS_DEV }}"
               GRAPH_CHAT="${{ vars.KNOWLEDGE_GRAPH_CHAT_ENABLED_DEV }}"
               ;;
             *) echo "Unsupported deploy branch: ${GITHUB_REF_NAME}"; exit 1 ;;
           esac
+          AUTH_BUCKET="${{ vars.GCS_AUTH_BUCKET || format('{0}-whatsapp-auth', vars.GCP_PROJECT_ID) }}"
           if [ -z "$FE" ] || [ -z "$CORS" ] || [ -z "$HOSTS" ]; then
             echo "FRONTEND_URL, CORS_ORIGINS and ALLOWED_HOSTS must be set for ${GITHUB_REF_NAME}"; exit 1
           fi
@@ -97,6 +115,10 @@ jobs:
             echo "deploy_env=$DEPLOY_ENV";
             echo "max_instances=$MAX"; echo "frontend_url=$FE";
             echo "graph_chat_enabled=$GRAPH_CHAT";
+            echo "dockerfile=$DOCKERFILE"; echo "min_instances=$MIN";
+            echo "concurrency=$CONCURRENCY"; echo "cpu=$CPU"; echo "memory=$MEM";
+            echo "timeout=$TIMEOUT"; echo "cpu_throttling=$THROTTLE";
+            echo "execution_environment=$EXEC_ENV"; echo "auth_bucket=$AUTH_BUCKET";
             echo "gmail_kalisoftai=$GMAIL_KALISOFTAI";
             echo "gmail_kalika=$GMAIL_KALIKA";
             echo "gmail_kalika2=$GMAIL_KALIKA2";
@@ -123,7 +145,7 @@ jobs:
         run: gcloud auth configure-docker "${{ vars.GCP_REGION }}-docker.pkg.dev" --quiet
 
       - name: Build image
-        run: docker build -f Dockerfile.sales -t "${IMAGE_BASE}:${GITHUB_SHA}" -t "${IMAGE_BASE}:latest" .
+        run: docker build -f "${{ needs.resolve.outputs.dockerfile }}" -t "${IMAGE_BASE}:${GITHUB_SHA}" -t "${IMAGE_BASE}:latest" .
 
       - name: Push image
         run: docker push "${IMAGE_BASE}:${GITHUB_SHA}"
@@ -161,6 +183,9 @@ jobs:
           add_optional_secret GMAIL_APP_PASSWORD GMAIL_APP_PASSWORD
           add_optional_secret GEMINI_API_KEY GEMINI_API_KEY
           add_optional_secret GOOGLE_CLIENT_SECRET GOOGLE_CLIENT_SECRET
+          # Shared by FastAPI (x-api-key) and the in-container Baileys sidecar
+          # (API_KEY). Loopback-only if absent, which is still safe inside Cloud Run.
+          add_optional_secret BAILEYS_API_KEY BAILEYS_API_KEY
           WHATSAPP_ENABLED=false
           if gcloud secrets versions access latest --secret WHATSAPP_API_KEY --project "$P" >/dev/null 2>&1 && \
              gcloud secrets versions access latest --secret WHATSAPP_PHONE_NUMBER_ID --project "$P" >/dev/null 2>&1; then
@@ -179,6 +204,13 @@ jobs:
 
           ENV_VARS="^|^ENV=${{ needs.resolve.outputs.app_env }}|DEPLOY_ENV=${{ needs.resolve.outputs.deploy_env }}|GOOGLE_CLOUD_PROJECT=$P|GOOGLE_CLIENT_ID=${{ secrets.GOOGLE_CLIENT_ID }}|GOOGLE_ALLOWED_DOMAINS=${{ vars.GOOGLE_ALLOWED_DOMAINS }}|ALLOWED_HOSTS=$HOSTS|CORS_ORIGINS=${{ needs.resolve.outputs.cors }}|GCS_BUCKET_CONTACTS=${{ vars.GCS_BUCKET }}|GCS_PATH_CONTACTS=${{ vars.GCS_PATH }}|GCS_BUCKET_CRM=sales-crm|GCS_PATH_SALES_APP_DATA=kalika_enterprises/sales-metadata/sales-app-data/|KNOWLEDGE_GRAPH_GCS_PREFIX=sales-app/knowledge_graph/|KNOWLEDGE_GRAPH_REFRESH_DAYS=7|KNOWLEDGE_GRAPH_CHAT_ENABLED=${{ needs.resolve.outputs.graph_chat_enabled }}|CLOUD_SQL_CONNECTION_NAME=${{ vars.CLOUD_SQL_INSTANCE }}|RATE_LIMIT_ENABLED=true|AUTH_DEV_MODE=false|WHATSAPP_ENABLED=$WHATSAPP_ENABLED|GEMMA_MODEL=${{ vars.GEMMA_MODEL || 'gemma-4-27b-it' }}|LLM_GEMMA_MODEL=${{ vars.LLM_GEMMA_MODEL || 'gemma-4-27b-it' }}|FRONTEND_URL=${{ needs.resolve.outputs.frontend_url }}|GMAIL_ADDRESS_KALISOFTAI=${{ needs.resolve.outputs.gmail_kalisoftai }}|GMAIL_ADDRESS_KALIKA=${{ needs.resolve.outputs.gmail_kalika }}|GMAIL_ADDRESS_KALIKA2=${{ needs.resolve.outputs.gmail_kalika2 }}"
 
+          # Single-container production wiring (main branch only).
+          EXEC_ARGS=()
+          if [ "${{ needs.resolve.outputs.environment }}" = "production" ]; then
+            ENV_VARS="$ENV_VARS|PORT=8080|AUTH_BACKEND=gcs|GCS_AUTH_BUCKET=${{ needs.resolve.outputs.auth_bucket }}|GCS_AUTH_PREFIX=whatsapp/auth|BAILEYS_API_URL=http://127.0.0.1:3001"
+            EXEC_ARGS+=(--execution-environment "${{ needs.resolve.outputs.execution_environment }}")
+          fi
+
           gcloud run deploy "$SVC" \
             --image "${IMAGE_BASE}:${GITHUB_SHA}" \
             --project "$P" \
@@ -188,13 +220,14 @@ jobs:
             --add-cloudsql-instances "${{ vars.CLOUD_SQL_INSTANCE }}" \
             --set-env-vars "$ENV_VARS" \
             --update-secrets "$SECRETS" \
-            --min-instances=0 \
+            --min-instances="${{ needs.resolve.outputs.min_instances }}" \
             --max-instances="${{ needs.resolve.outputs.max_instances }}" \
-            --cpu=1 \
-            --memory=1Gi \
-            --concurrency=80 \
-            --timeout=900 \
-            --cpu-throttling
+            --cpu="${{ needs.resolve.outputs.cpu }}" \
+            --memory="${{ needs.resolve.outputs.memory }}" \
+            --concurrency="${{ needs.resolve.outputs.concurrency }}" \
+            --timeout="${{ needs.resolve.outputs.timeout }}" \
+            "${{ needs.resolve.outputs.cpu_throttling }}" \
+            ${EXEC_ARGS[@]+"${EXEC_ARGS[@]}"}
 
           # First deploy of a brand-new service: its URL did not exist before the
           # deploy, so add the actual host and pin the public open-tracking origin.

@@ -3220,3 +3220,27 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .wa-kpi-grid { grid-template-columns:1fr; }
   .wa-qr-wrap { padding:12px; }
 }
+
+/* ---- Template library: manual creation + guided WhatsApp send workflow ---- */
+.tpl-insert-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:8px 0; }
+.tpl-insert-row .sub-label { margin-right:4px; font-size:11px; }
+.tpl-insert-chip { padding:4px 8px; font-size:10px; font-weight:600; letter-spacing:0; text-transform:none; cursor:pointer; }
+.tpl-insert-chip:hover { border-color:var(--mint-strong); }
+.wa-flow-steps { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 12px; }
+.wa-flow-step { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--line); background:var(--paper); color:var(--muted); border-radius:999px; padding:7px 12px; font-size:11px; font-weight:700; cursor:pointer; }
+.wa-flow-step span { display:grid; place-items:center; width:18px; height:18px; border-radius:50%; background:var(--cream); color:var(--muted-strong); font-size:10px; }
+.wa-flow-step.active { border-color:var(--mint-strong); color:var(--ink); background:var(--mint); }
+.wa-flow-step.active span { background:var(--mint-strong); color:#fff; }
+.wa-recipient-list { display:grid; gap:6px; max-height:320px; overflow:auto; padding:2px; }
+.wa-recipient-row { display:flex; align-items:center; justify-content:space-between; gap:10px; border:1px solid var(--line); border-radius:9px; background:#fff; padding:9px 11px; min-width:0; }
+.wa-recipient-row.selected { border-color:var(--mint-strong); background:var(--mint); }
+.wa-recipient-row > span { display:grid; gap:2px; min-width:0; }
+.wa-recipient-row b { font-size:12px; overflow-wrap:anywhere; }
+.wa-recipient-row small { color:var(--muted); font-size:10px; overflow-wrap:anywhere; }
+.wa-recipient-row input[type=checkbox] { width:16px; height:16px; min-height:0; accent-color:var(--mint-strong); }
+.wa-preview-box .wa-bubble { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.6; }
+@media (max-width: 560px) {
+  .wa-flow-steps { gap:4px; }
+  .wa-flow-step { padding:6px 9px; font-size:10px; }
+  .tpl-insert-row { gap:4px; }
+}

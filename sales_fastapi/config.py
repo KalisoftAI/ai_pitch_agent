@@ -187,7 +187,10 @@ class Settings(BaseSettings):
     WECHATY_TIMEOUT_SECONDS: int = Field(default=15, alias="WECHATY_TIMEOUT_SECONDS")
 
     # --- Baileys WhatsApp Web API (Node sidecar; see WHATSAPP_API_SPEC.md) ---
-    BAILEYS_API_URL: str = Field(default="http://localhost:3001", alias="BAILEYS_API_URL")
+    # Internal container URL: the Baileys sidecar runs in the SAME Cloud Run
+    # container on :3001 (see deploy/single-service/Dockerfile + entrypoint.sh).
+    # 127.0.0.1 avoids IPv6 (::1) resolution differences on Linux containers.
+    BAILEYS_API_URL: str = Field(default="http://127.0.0.1:3001", alias="BAILEYS_API_URL")
     BAILEYS_API_KEY: str = Field(default="", alias="BAILEYS_API_KEY")
     BAILEYS_TIMEOUT_SECONDS: int = Field(default=20, alias="BAILEYS_TIMEOUT_SECONDS")
     BAILEYS_WEBHOOK_SECRET: str = Field(default="", alias="BAILEYS_WEBHOOK_SECRET")

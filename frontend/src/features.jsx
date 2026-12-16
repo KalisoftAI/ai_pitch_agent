@@ -1195,6 +1195,10 @@ const CHANNEL_VIDEOS = [
 ];
 
 const KALIKA_TEMPLATE_CATEGORIES = ["Products", "ERP", "Automation", "Sales", "Customer Feedback", "Instagram"];
+// Manual template form: same categories as the curated library plus "Other".
+const MANUAL_TEMPLATE_CATEGORIES = [...KALIKA_TEMPLATE_CATEGORIES, "Other"];
+const TEMPLATE_VARIABLES = ["{{CONTACT_NAME}}", "{{COMPANY_NAME}}", "{{PRODUCT_NAME}}", "{{PHONE}}", "{{ORDER_NUMBER}}"];
+const QUICK_EMOJIS = ["😀", "👍", "🎉", "📦", "✅", "🙏", "📞", "💼", "🚀", "⭐"];
 const OUTREACH_STEPS = [
   ["template", "Template"],
   ["preview", "Preview"],
@@ -1712,6 +1716,10 @@ export function MarketingCompanies({ onNotice }) {
   const [tsCategory, setTsCategory] = useState("");
   const [tsQuery, setTsQuery] = useState("");
   const [studioEdit, setStudioEdit] = useState(null);
+  // Manual template creation + template -> WhatsApp Automation handoff.
+  const [newTpl, setNewTpl] = useState(null);
+  const [newTplBusy, setNewTplBusy] = useState(false);
+  const [waHandoff, setWaHandoff] = useState(null);
   const [personalization, setPersonalization] = useState(null);
   const [personalizationBusy, setPersonalizationBusy] = useState(false);
   const [limit, setLimit] = useState(25);
@@ -2662,6 +2670,59 @@ export function MarketingCompanies({ onNotice }) {
     setShowTplPicker(false);
   };
 
+  // ----- Manual template creation / Send handoff (additive to the library) -----
+  const openNewTemplate = () => setNewTpl({
+    name: "", category: "Other", channel: studioChannel === "whatsapp" ? "whatsapp" : "email",
+    subject: "", body: "",
+  });
+  const insertIntoNewTemplate = (text) => setNewTpl((form) => form ? { ...form, body: `${form.body || ""}${text}` } : form);
+  const insertIntoStudioEdit = (text) => setStudioEdit((form) => form ? { ...form, body: `${form.body || ""}${text}` } : form);
+  const saveNewTemplate = async (event) => {
+    event?.preventDefault?.();
+    const form = newTpl || {};
+    const name = String(form.name || "").trim();
+    const body = String(form.body || "");
+    if (!name) return onNotice({ type: "error", text: "Template name is required." });
+    if (!body.trim()) return onNotice({ type: "error", text: "Message content is required." });
+    if (form.channel === "whatsapp" && looksHtml(body)) return onNotice({ type: "error", text: "WhatsApp templates must stay plain text (variables and emojis are supported)." });
+    setNewTplBusy(true);
+    try {
+      await request("/templates", {
+        method: "POST",
+        body: JSON.stringify({
+          name, channel: form.channel, category: form.category || "Other",
+          strategy: "cold_outreach", funnel_stage: "awareness",
+          subject: form.channel === "email" ? (String(form.subject || "").trim() || name) : "",
+          body,
+        }),
+      });
+      const rows = await request("/templates");
+      setTemplates(Array.isArray(rows) ? rows : []); // newly created template appears immediately
+      setNewTpl(null);
+      onNotice({ type: "success", text: `Template "${name}" saved to the library.` });
+    } catch (error) { onNotice({ type: "error", text: error.message }); }
+    finally { setNewTplBusy(false); }
+  };
+  const deleteStudioTemplate = async (tt) => {
+    if (!window.confirm(`Delete user-created template "${tt.name}"? This cannot be undone.`)) return;
+    try {
+      await request(`/templates/${tt.id}`, { method: "DELETE" });
+      const rows = await request("/templates");
+      setTemplates(Array.isArray(rows) ? rows : []);
+      if (selTemplate?.id === tt.id) setSelTemplate(null);
+      onNotice({ type: "success", text: `Deleted "${tt.name}".` });
+    } catch (error) { onNotice({ type: "error", text: error.message }); }
+  };
+  const sendTemplateToAutomation = (tt) => {
+    // Navigation + preparation ONLY. No message is sent here.
+    setWaHandoff({
+      template: { id: tt.id, name: tt.name, body: tt.body, category: tt.category, channel: tt.channel },
+      at: Date.now(),
+    });
+    setMTab("whatsapp");
+    onNotice({ type: "success", text: `"${tt.name}" loaded in WhatsApp Automation - review and confirm before sending.` });
+  };
+
   const sendNow = async () => {
     if (!selTemplate) return onNotice({ type: "error", text: "Select a template first." });
     if (!selectedRows.length) return onNotice({ type: "error", text: "No recipients selected." });
@@ -2796,7 +2857,7 @@ export function MarketingCompanies({ onNotice }) {
         ))}</div><div /></div>}
       </section>); })()}
       {mTab==="dashboard" && <OutreachDashboard goSend={() => setMTab("send")} />}
-      {mTab==="whatsapp" && <OutreachWhatsApp onNotice={onNotice} />}
+      {mTab==="whatsapp" && <OutreachWhatsApp onNotice={onNotice} handoff={waHandoff} />}
       {mTab==="insights" && <><section className="panel studio-panel"><div className="panel-heading"><div><div className="section-kicker">MARKETING HIGH-LEVEL</div><h3>Exact details for sending</h3></div><span className="muted">{fmtNum(totalCompanies)} companies - {fmtNum(sumWith("with_email"))} with email - {fmtNum(sumWith("with_phone"))} with phone</span></div>
         <div className="marketing-stat-grid">{stats ? [["Companies",stats.total,null],["Name + email",sumWith("with_email"),totalCompanies?Math.round(sumWith("with_email")/totalCompanies*100):0],["Phone",sumWith("with_phone"),totalCompanies?Math.round(sumWith("with_phone")/totalCompanies*100):0],["Templates",templates.length,null],["Follow-ups due",sumWith("follow_up_due"),null],["With requirements",sumWith("with_requirements"),totalCompanies?Math.round(sumWith("with_requirements")/totalCompanies*100):0]].map(([label,value,pct])=>(<div className="marketing-stat" key={label}><small>{label}</small><b>{fmtNum(value)}</b>{pct != null && <span>{pct}%</span>}</div>)) : <div className="marketing-stat"><small>Templates</small><b>{templates.length}</b></div>}</div>
         <div className="mini-charts"><div><b>Top domains</b>{topDomains.length?topDomains.map(([label,count])=>(<div key={label} className="mini-chart-row"><span>{label}</span>{bar(count,maxDomain)}<strong>{fmtNum(count)}</strong></div>)):<small className="muted">No domains.</small>}</div><div><b>Call status</b>{Object.entries(statusBuckets).map(([label,count])=>(<div key={label} className="mini-chart-row"><span>{label}</span>{bar(count,Math.max(1,...Object.values(statusBuckets)))}<strong>{fmtNum(count)}</strong></div>))}</div></div>
@@ -3068,7 +3129,10 @@ export function MarketingCompanies({ onNotice }) {
               <b className="sub-label">Choose a template</b>
               <p className="muted">{personalizationBusy ? "Checking personalization..." : `${studioTemplates.length} template${studioTemplates.length===1?"":"s"} for ${studioChannel === "whatsapp" ? "WhatsApp" : "Email"}`}</p>
             </div>
-            <button className="secondary-button" onClick={()=>importKalikaLibrary(false)} disabled={cBusy}><FileText size={14}/> {cBusy ? "Importing..." : "Import Kalika library"}</button>
+            <div className="button-row">
+              <button className="primary-button" onClick={openNewTemplate}><Plus size={14}/> Add New Template</button>
+              <button className="secondary-button" onClick={()=>importKalikaLibrary(false)} disabled={cBusy}><FileText size={14}/> {cBusy ? "Importing..." : "Import Kalika library"}</button>
+            </div>
           </div>
           <div className="ts-tabs" role="tablist" aria-label="Template channel">
             <button type="button" role="tab" aria-selected={studioChannel==="email"} className={`ts-tab ${studioChannel==="email"?"active":""}`} onClick={()=>setStudioChannel("email")}>Email <small>HTML design</small></button>
@@ -3090,6 +3154,8 @@ export function MarketingCompanies({ onNotice }) {
                   <button type="button" className="secondary-button" onClick={()=>setStudioEdit({...tt})} title="Edit template"><Edit2 size={13}/> Edit</button>
                   <button type="button" className="secondary-button" onClick={()=>duplicateTemplate(tt)} title="Duplicate template"><Copy size={13}/> Duplicate</button>
                   <button type="button" className={selTemplate?.id===tt.id?"primary-button":"secondary-button"} onClick={()=>selectStudioTemplate(tt)}>{selTemplate?.id===tt.id?"Selected":"Select"}</button>
+                  {tt.channel === "whatsapp" && <button type="button" className="secondary-button" onClick={()=>sendTemplateToAutomation(tt)} title="Open WhatsApp Automation with this template"><Send size={13}/> Send</button>}
+                  {(tt.is_user_created || tt.user_id) && <button type="button" className="secondary-button" onClick={()=>deleteStudioTemplate(tt)} title="Delete this user-created template"><Trash2 size={13}/> Delete</button>}
                 </div>
               </div>
             ))}
@@ -3309,18 +3375,37 @@ export function MarketingCompanies({ onNotice }) {
           ? <div className="wa-preview"><div className="wa-bubble">{String(previewTemplate.body||"").split("\n").map((line, i) => <span key={i}>{line}<br /></span>)}</div></div>
           : <iframe srcDoc={previewTemplate.body} title="Template Preview" sandbox="allow-same-origin" style={{width:"100%",height:"420px",border:"1px solid #ddd",borderRadius:"8px",background:"white"}}/>}
       </div></div></div>)}
+      {newTpl && (<div className="modal-overlay" onClick={()=>setNewTpl(null)}><div className="modal-content template-editor-modal" onClick={(e)=>e.stopPropagation()}>
+        <div className="modal-header"><h2>Add New Template</h2><button className="icon-button" onClick={()=>setNewTpl(null)} aria-label="Close"><X size={20}/></button></div>
+        <form className="modal-body" onSubmit={saveNewTemplate}>
+          <div className="form-row">
+            <label>Template name (required)<input value={newTpl.name||""} onChange={(e)=>setNewTpl({...newTpl, name:e.target.value})} maxLength={128} placeholder="e.g. Diwali offer" /></label>
+            <label>Category<select value={newTpl.category||"Other"} onChange={(e)=>setNewTpl({...newTpl, category:e.target.value})}>{MANUAL_TEMPLATE_CATEGORIES.map((cat)=><option key={cat} value={cat}>{cat}</option>)}</select></label>
+            <label>Channel<select value={newTpl.channel||"whatsapp"} onChange={(e)=>setNewTpl({...newTpl, channel:e.target.value})}><option value="whatsapp">WhatsApp</option><option value="email">Email</option></select></label>
+          </div>
+          {newTpl.channel === "email" && <label className="field"><span>Subject (optional)</span><input value={newTpl.subject||""} onChange={(e)=>setNewTpl({...newTpl, subject:e.target.value})} maxLength={255} /></label>}
+          <label className="field"><span>Message Content (required)</span><textarea rows={10} value={newTpl.body||""} onChange={(e)=>setNewTpl({...newTpl, body:e.target.value})} placeholder="Hi {{CONTACT_NAME}}, here is an update from {{COMPANY_NAME}} 🎉" /></label>
+          <div className="tpl-insert-row"><b className="sub-label">Dynamic variables</b>{TEMPLATE_VARIABLES.map((v)=><button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={()=>insertIntoNewTemplate(v)}>{v}</button>)}</div>
+          <div className="tpl-insert-row"><b className="sub-label">Emojis</b>{QUICK_EMOJIS.map((emoji)=><button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={()=>insertIntoNewTemplate(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>
+          <small className="muted">Variables are replaced per recipient by the existing personalization engine. WhatsApp templates stay plain text; emojis and *formatting* are preserved.</small>
+          <div className="button-row"><button className="primary-button" type="submit" disabled={newTplBusy}><Save size={14}/> {newTplBusy ? "Saving..." : "Save Template"}</button><button className="secondary-button" type="button" onClick={()=>setNewTpl(null)}>Cancel</button></div>
+        </form>
+      </div></div>)}
       {studioEdit && (<div className="modal-overlay" onClick={()=>setStudioEdit(null)}><div className="modal-content template-editor-modal" onClick={(e)=>e.stopPropagation()}>
         <div className="modal-header"><h2>Edit template</h2><button className="icon-button" onClick={()=>setStudioEdit(null)} aria-label="Close"><X size={20}/></button></div>
         <div className="modal-body">
           <div className="form-row">
             <label>Template name<input value={studioEdit.name||""} onChange={(e)=>setStudioEdit({...studioEdit, name:e.target.value})} maxLength={128} /></label>
             <label>Channel<select value={studioEdit.channel||"email"} onChange={(e)=>setStudioEdit({...studioEdit, channel:e.target.value})}><option value="email">Email</option><option value="whatsapp">WhatsApp</option></select></label>
-            <label>Category<select value={studioEdit.category||""} onChange={(e)=>setStudioEdit({...studioEdit, category:e.target.value})}><option value="">General</option>{[...new Set([...KALIKA_TEMPLATE_CATEGORIES, studioEdit.category].filter(Boolean))].map((cat)=><option key={cat} value={cat}>{cat}</option>)}</select></label>
+            <label>Category<select value={studioEdit.category||""} onChange={(e)=>setStudioEdit({...studioEdit, category:e.target.value})}><option value="">General</option>{[...new Set([...MANUAL_TEMPLATE_CATEGORIES, studioEdit.category].filter(Boolean))].map((cat)=><option key={cat} value={cat}>{cat}</option>)}</select></label>
           </div>
           {(studioEdit.channel||"email") === "email" && <label className="field"><span>Subject</span><input value={studioEdit.subject||""} onChange={(e)=>setStudioEdit({...studioEdit, subject:e.target.value})} /></label>}
           <label className="field"><span>Message body</span><textarea rows={14} value={studioEdit.body||""} onChange={(e)=>setStudioEdit({...studioEdit, body:e.target.value})} /></label>
+          <div className="tpl-insert-row"><b className="sub-label">Dynamic variables</b>{TEMPLATE_VARIABLES.map((v)=><button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={()=>insertIntoStudioEdit(v)}>{v}</button>)}</div>
+          <div className="tpl-insert-row"><b className="sub-label">Emojis</b>{QUICK_EMOJIS.map((emoji)=><button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={()=>insertIntoStudioEdit(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>
           <small className="muted">Placeholders such as {"{{contact_name}}"}, {"{{company_name}}"}, {"{{product_name}}"} and {"{{order_number}}"} are filled automatically per recipient. Missing values are flagged before sending. WhatsApp must remain plain text.</small>
-          <div className="button-row"><button className="primary-button" onClick={saveStudioTemplate} disabled={cBusy}><Save size={14}/> Save template</button><button className="secondary-button" onClick={()=>setStudioEdit(null)}>Cancel</button></div>
+          {studioEdit.is_user_created === false && <small className="muted">Predefined library template - use Duplicate to create an editable copy. The original is preserved.</small>}
+          <div className="button-row"><button className="primary-button" onClick={saveStudioTemplate} disabled={cBusy || studioEdit.is_user_created === false}><Save size={14}/> Save template</button><button className="secondary-button" onClick={()=>setStudioEdit(null)}>Cancel</button></div>
         </div>
       </div></div>)}
     </div>

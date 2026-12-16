@@ -55,6 +55,7 @@ from .routers import (
     whatsapp_router,
 )
 from .routers.category_campaigns import router as category_campaigns_router
+from .routers.template_dispatch import router as template_dispatch_router
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -133,6 +134,7 @@ app.include_router(sync_router, prefix=api_prefix)
 app.include_router(approvals_router, prefix=api_prefix)
 app.include_router(sales_ops_router, prefix=api_prefix)
 app.include_router(studio_router, prefix=api_prefix)
+app.include_router(template_dispatch_router, prefix=api_prefix)
 
 
 @app.get("//api/email/google/callback", include_in_schema=False)

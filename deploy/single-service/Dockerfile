@@ -75,7 +75,8 @@ COPY --from=frontend-builder /build/sales_fastapi/static ./sales_fastapi/static
 COPY deploy/single-service/supervisord.conf /app/supervisord.conf
 COPY deploy/single-service/nginx.conf.template /app/nginx.conf.template
 COPY deploy/single-service/entrypoint.sh /app/entrypoint.sh
-RUN chmod +x /app/entrypoint.sh
+COPY deploy/single-service/health-monitor.sh /app/health-monitor.sh
+RUN chmod +x /app/entrypoint.sh /app/health-monitor.sh
 
 # Ephemeral writable scratch dirs. Everything durable lives in Cloud SQL / GCS.
 RUN useradd --create-home --uid 10001 appuser \

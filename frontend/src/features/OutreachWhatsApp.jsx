@@ -4,6 +4,7 @@ import {
   Phone, PlugZap, QrCode, RefreshCw, Send, ShieldCheck, Smartphone, UploadCloud, Users, Wifi, WifiOff, X,
 } from "lucide-react";
 import QRCode from "qrcode";
+import { normalizePhone } from "../validation";
 
 const API = "/api/outreach-whatsapp";
 const WA_API = "/api/whatsapp";
@@ -30,6 +31,13 @@ const wa = (path, options = {}) => request(path, options, WA_API);
 
 const emptyTemplate = { name: "", category: "general", body: "", variables: [] };
 const MEDIA_TYPES = ["text", "image", "document", "video", "audio"];
+// Guided "template -> recipients -> connection -> review -> results" workflow.
+const FLOW_STEPS = [
+  ["template", "Select template"], ["contacts", "Select contacts"],
+  ["connection", "WhatsApp connection"], ["review", "Message review"], ["results", "Sending results"],
+];
+const FLOW_VARIABLES = ["{{CONTACT_NAME}}", "{{COMPANY_NAME}}", "{{PRODUCT_NAME}}", "{{PHONE}}", "{{ORDER_NUMBER}}"];
+const FLOW_EMOJIS = ["😀", "👍", "🎉", "📦", "✅", "🙏", "📞", "💼", "🚀", "⭐"];
 
 function statusTone(ok, warn = false) {
   if (ok) return "success";
@@ -41,7 +49,7 @@ function Badge({ tone = "neutral", children }) {
   return <span className={`wa-badge ${tone}`}>{children}</span>;
 }
 
-export function OutreachWhatsApp({ onNotice }) {
+export function OutreachWhatsApp({ onNotice, handoff }) {
   const [status, setStatus] = useState(null);
   const [waStatus, setWaStatus] = useState(null);
   const [integration, setIntegration] = useState("existing");
@@ -77,6 +85,20 @@ export function OutreachWhatsApp({ onNotice }) {
   const [bulkJob, setBulkJob] = useState(null);
   const [bulkForm, setBulkForm] = useState({ contacts: "", message: "", delayMs: 3000 });
   const pollRef = useRef(null);
+
+  // --- Guided template send workflow (additive; existing composer/campaigns untouched) ---
+  const [flowStep, setFlowStep] = useState("template");
+  const [flowTemplate, setFlowTemplate] = useState(null);
+  const [flowMessage, setFlowMessage] = useState("");
+  const [flowTemplates, setFlowTemplates] = useState([]);
+  const [flowContacts, setFlowContacts] = useState([]);
+  const [flowSelected, setFlowSelected] = useState(() => new Set());
+  const [flowManual, setFlowManual] = useState("");
+  const [flowGroup, setFlowGroup] = useState("");
+  const [flowBusy, setFlowBusy] = useState(false);
+  const [flowError, setFlowError] = useState("");
+  const [flowDispatch, setFlowDispatch] = useState(null);
+  const [flowPreviewOpen, setFlowPreviewOpen] = useState(false);
 
   const notifyError = (error) => onNotice?.({ type: "error", text: error?.message || "WhatsApp action failed" });
   const notifySuccess = (text) => onNotice?.({ type: "success", text });
@@ -340,6 +362,167 @@ export function OutreachWhatsApp({ onNotice }) {
   const selectedBaileys = integration === "baileys";
   const jobProgress = bulkJob?.total ? Math.round(((Number(bulkJob.sent || 0) + Number(bulkJob.failed || 0)) / Number(bulkJob.total)) * 100) : 0;
 
+  // ----- Guided workflow: template -> contacts -> connection -> review -> results -----
+  const loadFlowTemplates = async () => {
+    try {
+      const rows = await request("/templates?channel=whatsapp", {}, "/api");
+      setFlowTemplates(Array.isArray(rows) ? rows : []);
+    } catch { /* keep previous list */ }
+  };
+  const loadFlowContacts = async () => {
+    try {
+      const [contactsRows, marketingRows] = await Promise.all([
+        request("/contacts?limit=500", {}, "/api").catch(() => []),
+        request("/marketing-companies?limit=250", {}, "/api").catch(() => []),
+      ]);
+      const rows = [];
+      (Array.isArray(contactsRows) ? contactsRows : []).forEach((c) => {
+        const phone = normalizePhone(c.phone || c.purchase_contact_phone || "");
+        if (!phone) return;
+        rows.push({ key: `c-${c.id}`, contact_id: c.id, name: c.name || c.company || "", company: c.company || "", phone, email: c.email || "", category: c.intent || c.domain || "", source: "contacts" });
+      });
+      (Array.isArray(marketingRows) ? marketingRows : []).forEach((c) => {
+        const phone = normalizePhone(c.phone || "");
+        if (!phone) return;
+        rows.push({ key: `m-${c.id}`, contact_id: null, name: c.contact_name || c.company || "", company: c.company || "", phone, email: c.email || "", category: c.category || "", source: "marketing_companies" });
+      });
+      setFlowContacts(rows);
+    } catch { /* keep previous list */ }
+  };
+  useEffect(() => { loadFlowTemplates(); loadFlowContacts(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A "Send" click on a WhatsApp template card lands here with the template.
+  useEffect(() => {
+    if (!handoff?.template) return;
+    const t = handoff.template;
+    setFlowTemplate({ id: t.id, name: t.name, body: t.body || "", category: t.category || "", channel: t.channel || "whatsapp" });
+    setFlowMessage(t.body || "");
+    setComposer((c) => ({ ...c, message: t.body || "" })); // existing composer is prepared too
+    setFlowStep("template");
+    setFlowDispatch(null);
+    setFlowError("");
+    notifySuccess(`Template "${t.name}" loaded. Review, select recipients and confirm before sending.`);
+  }, [handoff?.at]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const flowInsert = (text) => setFlowMessage((value) => `${value || ""}${text}`);
+  const flowChangeTemplate = (id) => {
+    const t = flowTemplates.find((row) => String(row.id) === String(id));
+    if (!t) return;
+    setFlowTemplate({ id: t.id, name: t.name, body: t.body || "", category: t.category || "", channel: t.channel || "whatsapp" });
+    setFlowMessage(t.body || "");
+    setComposer((c) => ({ ...c, message: t.body || "" }));
+    notifySuccess(`Template changed to "${t.name}".`);
+  };
+  const flowToggleRecipient = (key) => setFlowSelected((prev) => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const flowToggleGroup = (group) => {
+    setFlowGroup(group);
+    setFlowSelected((prev) => {
+      const next = new Set(prev);
+      const rows = flowContacts.filter((c) => !group || c.category === group);
+      const allOn = rows.length > 0 && rows.every((c) => next.has(c.key));
+      rows.forEach((c) => { if (allOn) next.delete(c.key); else next.add(c.key); });
+      return next;
+    });
+  };
+  const flowValidPhone = (digits) => digits.length >= 11 && digits.length <= 15 && !digits.startsWith("0");
+  const flowRecipients = useMemo(() => {
+    const picked = flowContacts.filter((c) => flowSelected.has(c.key)).map((c) => ({
+      contact_id: c.contact_id, name: c.name, company: c.company, phone: c.phone, email: c.email, category: c.category,
+    }));
+    const manual = String(flowManual || "").split(/[\n,;]+/).map((v) => v.trim()).filter(Boolean).map((v) => ({
+      contact_id: null, name: "", company: "", phone: normalizePhone(v), email: "", category: "manual",
+    }));
+    const out = [];
+    const seen = new Set();
+    [...picked, ...manual].forEach((r) => {
+      if (r.phone && !seen.has(r.phone)) { seen.add(r.phone); out.push(r); }
+    });
+    return out;
+  }, [flowSelected, flowContacts, flowManual]);
+  const flowInvalid = useMemo(() => {
+    const bad = flowContacts.filter((c) => flowSelected.has(c.key) && !flowValidPhone(c.phone)).map((c) => c.phone);
+    String(flowManual || "").split(/[\n,;]+/).map((v) => v.trim()).filter(Boolean).forEach((v) => {
+      if (!flowValidPhone(normalizePhone(v))) bad.push(v);
+    });
+    return bad;
+  }, [flowSelected, flowContacts, flowManual]); // eslint-disable-line react-hooks/exhaustive-deps
+  const flowRender = (text, row) => {
+    if (!row) return String(text || ""); // placeholders stay visible until contact data exists
+    const values = {
+      CONTACT_NAME: row.name || row.company || "there",
+      COMPANY_NAME: row.company || "your organization",
+      PRODUCT_NAME: "Kalika Enterprises packaging",
+      PHONE: row.phone || "",
+      ORDER_NUMBER: "",
+    };
+    return String(text || "").replace(/\{\{\s*([\w.]+)\s*\}\}/g, (match, key) => {
+      const value = values[key.toUpperCase()];
+      return value ? value : match;
+    });
+  };
+  const flowPreviewText = flowRender(flowMessage, flowRecipients[0] || null);
+  const flowConnectionLabel = selectedBaileys
+    ? (baileysConnected ? "WhatsApp Web (Baileys) - Connected" : "WhatsApp Web (Baileys) - Disconnected")
+    : (existingGateway?.available ? "Existing WhatsApp - Online" : "Existing WhatsApp - Offline");
+  const flowValidate = () => {
+    if (!flowTemplate) { setFlowError("Select a template first."); return false; }
+    if (!String(flowMessage || "").trim()) { setFlowError("Message content is required."); return false; }
+    if (!flowRecipients.length) { setFlowError("Select at least one recipient."); return false; }
+    if (flowInvalid.length) {
+      setFlowError(`Invalid phone numbers (use country code, 11-15 digits): ${flowInvalid.slice(0, 6).join(", ")}`);
+      return false;
+    }
+    setFlowError("");
+    return true;
+  };
+  const flowGoConnection = () => { if (flowValidate()) setFlowStep("connection"); };
+  const flowGoReview = () => { if (flowValidate()) setFlowStep("review"); };
+  const flowSend = async () => {
+    if (!window.confirm(`Send "${flowTemplate?.name || "message"}" to ${flowRecipients.length} recipient(s) via ${selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}? This cannot be undone.`)) return;
+    setFlowBusy(true); setFlowError("");
+    try {
+      const result = await wa("/template-dispatch", {
+        method: "POST",
+        body: JSON.stringify({
+          template_id: flowTemplate?.id, template_name: flowTemplate?.name || "Custom message",
+          message: flowMessage, recipients: flowRecipients, integration,
+        }),
+      });
+      setFlowDispatch(result);
+      setFlowStep("results");
+      notifySuccess(`Sent ${result.sent} of ${result.total}; ${result.failed} failed.`);
+    } catch (e) { setFlowError(e.message); notifyError(e); }
+    finally { setFlowBusy(false); }
+  };
+  const flowRefresh = async () => {
+    if (!flowDispatch?.campaign_id) return;
+    setFlowBusy(true);
+    try { setFlowDispatch(await wa(`/template-dispatch/${flowDispatch.campaign_id}`)); }
+    catch (e) { notifyError(e); } finally { setFlowBusy(false); }
+  };
+  const flowRetry = async () => {
+    if (!flowDispatch?.campaign_id) return;
+    setFlowBusy(true); setFlowError("");
+    try {
+      const result = await wa(`/template-dispatch/${flowDispatch.campaign_id}/retry`, { method: "POST" });
+      setFlowDispatch(result);
+      notifySuccess(`Retry finished: ${result.sent} sent, ${result.failed} failed. Already-sent messages were not repeated.`);
+    } catch (e) { setFlowError(e.message); notifyError(e); } finally { setFlowBusy(false); }
+  };
+  const flowReconnect = async () => {
+    setQrBusy(true);
+    try {
+      await refreshBaileys(true);
+      connectBaileys();
+      notifySuccess("Reconnect requested. Scan the refreshed QR if the session is offline.");
+    } catch (e) { notifyError(e); } finally { setQrBusy(false); }
+  };
+  const flowGroups = Array.from(new Set(flowContacts.map((c) => c.category).filter(Boolean)));
+
   return (
     <section className="panel studio-panel outreach-whatsapp">
       <div className="panel-heading">
@@ -360,6 +543,159 @@ export function OutreachWhatsApp({ onNotice }) {
         <div className="wa-kpi"><small>Pending</small><b>{totals.pending || (campaigns.filter(c=>c.status==="pending_review"||c.status==="approved").length) || 0}</b><span>review/queued campaigns</span></div>
         <div className="wa-kpi"><small>Failed</small><b>{totals.failed || 0}</b><span>delivery failures recorded</span></div>
       </div>
+
+      <div className="wa-divider" />
+      <div className="wa-section-title">
+        <div>
+          <h4>Template send workflow</h4>
+          <p>Select a template, choose recipients, check the connection, then review and confirm before sending.</p>
+        </div>
+        <Badge tone={flowTemplate ? "success" : "neutral"}>{flowTemplate ? flowTemplate.name : "No template selected"}</Badge>
+      </div>
+      <div className="wa-flow-steps" role="tablist" aria-label="Template send steps">
+        {FLOW_STEPS.map(([key, label], index) => (
+          <button key={key} type="button" role="tab" aria-selected={flowStep === key} className={`wa-flow-step ${flowStep === key ? "active" : ""}`} onClick={() => setFlowStep(key)}>
+            <span>{index + 1}</span>{label}
+          </button>
+        ))}
+      </div>
+      {flowError && <div className="wa-status-banner error">{flowError}</div>}
+
+      {flowStep === "template" && (
+        <div className="wa-card wa-stack">
+          <div className="wa-detail-grid">
+            <div><small>Selected template</small><b>{flowTemplate?.name || "None - choose below"}</b></div>
+            <div><small>Channel</small><b>WhatsApp</b></div>
+            <div><small>Category</small><b>{flowTemplate?.category || "General"}</b></div>
+            <div><small>Variables in message</small><b>{FLOW_VARIABLES.filter((v) => String(flowMessage || "").includes(v)).join(", ") || "None"}</b></div>
+          </div>
+          <label className="wa-form"><span>Change template</span>
+            <select value={flowTemplate?.id || ""} onChange={(e) => flowChangeTemplate(e.target.value)} aria-label="Change WhatsApp template">
+              <option value="">-- choose a WhatsApp template --</option>
+              {flowTemplates.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.category || "General"})</option>)}
+            </select>
+          </label>
+          <label className="wa-form"><span>Message (edit before sending)</span>
+            <textarea rows={7} value={flowMessage} onChange={(e) => setFlowMessage(e.target.value)} placeholder="Load a template or type a message. Placeholders stay until contact data is available." />
+          </label>
+          <div className="tpl-insert-row"><b className="sub-label">Insert variable</b>{FLOW_VARIABLES.map((v) => <button key={v} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(v)}>{v}</button>)}</div>
+          <div className="tpl-insert-row"><b className="sub-label">Insert emoji</b>{FLOW_EMOJIS.map((emoji) => <button key={emoji} type="button" className="ts-chip tpl-insert-chip" onClick={() => flowInsert(emoji)} aria-label={`Insert ${emoji}`}>{emoji}</button>)}</div>
+          <div className="wa-inline-actions">
+            <button type="button" className="secondary-button" onClick={() => setFlowPreviewOpen(!flowPreviewOpen)}><Eye size={14}/> {flowPreviewOpen ? "Hide preview" : "Preview message"}</button>
+            <button type="button" className="primary-button" onClick={flowGoConnection} disabled={!flowTemplate || !flowMessage.trim()}><Users size={14}/> Select contacts</button>
+          </div>
+          {flowPreviewOpen && <div className="wa-preview-box"><div className="wa-bubble">{flowMessage || "No message yet"}</div><small className="muted">Placeholders are preserved until contact data is available; the backend replaces them per recipient when sending.</small></div>}
+        </div>
+      )}
+
+      {flowStep === "contacts" && (
+        <div className="wa-card wa-stack">
+          <div className="wa-inline-actions">
+            <button type="button" className="secondary-button" onClick={loadFlowContacts}><RefreshCw size={14}/> Refresh contacts</button>
+            <span className="muted">{flowRecipients.length} selected · {flowInvalid.length} invalid</span>
+          </div>
+          <div className="tpl-insert-row"><b className="sub-label">Contact groups</b>
+            <button type="button" className={`ts-chip ${!flowGroup ? "active" : ""}`} onClick={() => flowToggleGroup("")}>All groups</button>
+            {flowGroups.slice(0, 12).map((group) => <button key={group} type="button" className={`ts-chip ${flowGroup === group ? "active" : ""}`} onClick={() => flowToggleGroup(group)}>{group}</button>)}
+          </div>
+          <div className="wa-recipient-list">
+            {flowContacts.filter((c) => !flowGroup || c.category === flowGroup).slice(0, 200).map((c) => (
+              <label key={c.key} className={`wa-recipient-row ${flowSelected.has(c.key) ? "selected" : ""}`}>
+                <input type="checkbox" checked={flowSelected.has(c.key)} onChange={() => flowToggleRecipient(c.key)} />
+                <span><b>{c.name || c.company || c.phone}</b><small>{c.company} · {c.phone} · {c.category || c.source}</small></span>
+              </label>
+            ))}
+            {!flowContacts.length && <small className="muted">No contacts with phone numbers loaded yet.</small>}
+          </div>
+          <label className="wa-form"><span>Manual phone numbers (one per line or comma-separated, with country code)</span>
+            <textarea rows={4} value={flowManual} onChange={(e) => setFlowManual(e.target.value)} placeholder={"919876543210\n919812345678"} />
+          </label>
+          {flowInvalid.length > 0 && <div className="wa-status-banner error">Invalid numbers: {flowInvalid.slice(0, 8).join(", ")}. Use 11-15 digits including country code.</div>}
+          <div className="wa-inline-actions">
+            <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}>Back</button>
+            <button type="button" className="primary-button" onClick={flowGoConnection}><PlugZap size={14}/> Continue to connection</button>
+          </div>
+        </div>
+      )}
+
+      {flowStep === "connection" && (
+        <div className="wa-card wa-stack">
+          <div className="wa-detail-grid">
+            <div><small>Active integration</small><b>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</b></div>
+            <div><small>Connection status</small><b>{flowConnectionLabel}</b></div>
+            <div><small>Connected WhatsApp number</small><b>{selectedBaileys ? (baileysGateway?.me?.id || baileysGateway?.me?.number || "Not connected") : "Managed by existing gateway"}</b></div>
+            <div><small>Session</small><b>{selectedBaileys ? (baileysGateway?.connection || "—") : (existingGateway?.available ? "Online" : "Offline")}</b></div>
+          </div>
+          {selectedBaileys && !baileysConnected && (
+            <div className="wa-qr-wrap" style={{ maxWidth: 320 }}>
+              <div className="wa-detail-label">QR code</div>
+              {qrImage ? <img className="wa-qr-image" src={qrImage} alt="WhatsApp QR code" /> : <div className="wa-qr-placeholder">No QR available yet. Click Connect WhatsApp.</div>}
+            </div>
+          )}
+          <div className="wa-inline-actions">
+            <button type="button" className="secondary-button" onClick={() => setFlowStep("contacts")}>Back</button>
+            <button type="button" className="primary-button" onClick={connectBaileys} disabled={qrBusy}><QrCode size={14}/> Connect WhatsApp</button>
+            <button type="button" className="secondary-button" onClick={() => refreshBaileys(true)} disabled={qrBusy}><RefreshCw size={14}/> Refresh Status</button>
+            <button type="button" className="secondary-button" onClick={flowReconnect} disabled={qrBusy}>Reconnect</button>
+            <button type="button" className="secondary-button" onClick={flowGoReview}><Eye size={14}/> Review message</button>
+          </div>
+          <div className="wa-help">Integration options and the QR panel below are unchanged; this step only surfaces their live status.</div>
+        </div>
+      )}
+
+      {flowStep === "review" && (
+        <div className="wa-card wa-stack">
+          <div className="wa-detail-grid">
+            <div><small>Template name</small><b>{flowTemplate?.name || "Custom message"}</b></div>
+            <div><small>Total recipient count</small><b>{flowRecipients.length}</b></div>
+            <div><small>WhatsApp connection status</small><b>{flowConnectionLabel}</b></div>
+            <div><small>Channel</small><b>WhatsApp</b></div>
+          </div>
+          <div><b className="sub-label">Selected recipients</b>
+            <div className="outreach-chip-row">
+              {flowRecipients.length ? flowRecipients.slice(0, 20).map((r) => <span key={r.phone} className="outreach-chip">{r.name || r.phone} · {r.phone}</span>) : <span className="muted">None selected</span>}
+              {flowRecipients.length > 20 && <span className="outreach-chip">+{flowRecipients.length - 20} more</span>}
+            </div>
+          </div>
+          <div><b className="sub-label">Final message preview</b><div className="wa-preview-box"><div className="wa-bubble">{flowPreviewText || "No message"}</div></div></div>
+          {selectedBaileys && !baileysConnected && <div className="wa-status-banner info">WhatsApp Web is disconnected. Connect and scan the QR before sending.</div>}
+          <div className="wa-inline-actions">
+            <button type="button" className="secondary-button" onClick={() => setFlowStep("connection")}>Back</button>
+            <button type="button" className="secondary-button" onClick={() => setFlowStep("template")}><EditIcon/> Edit Message</button>
+            <button type="button" className="primary-button" onClick={flowSend} disabled={flowBusy}><Send size={14}/> {flowBusy ? "Sending..." : "Send Messages"}</button>
+          </div>
+        </div>
+      )}
+
+      {flowStep === "results" && (
+        <div className="wa-card wa-stack">
+          {flowDispatch ? <>
+            <div className="wa-job-grid">
+              <div><small>Total selected</small><b>{flowDispatch.total}</b></div>
+              <div><small>Successfully sent</small><b>{flowDispatch.sent}</b></div>
+              <div><small>Failed</small><b>{flowDispatch.failed}</b></div>
+              <div><small>Pending</small><b>{flowDispatch.pending}</b></div>
+            </div>
+            <div className="wa-inline-actions">
+              <button type="button" className="secondary-button" onClick={() => setFlowStep("review")}>Back</button>
+              <button type="button" className="secondary-button" onClick={flowRefresh} disabled={flowBusy}><RefreshCw size={14}/> Refresh results</button>
+              {flowDispatch.failed > 0 && <button type="button" className="primary-button" onClick={flowRetry} disabled={flowBusy}><RefreshCw size={14}/> Retry failed</button>}
+            </div>
+            <div><b className="sub-label">Recipient-wise sending status</b>
+              <div className="wa-recipient-list">
+                {(flowDispatch.results || []).map((r) => (
+                  <div key={r.id} className="wa-recipient-row">
+                    <span><b>{r.contact_name || r.phone}</b><small>{r.phone} · {r.status}{r.error ? ` · ${r.error}` : ""}</small></span>
+                    <Badge tone={r.status === "sent" ? "success" : r.status === "failed" ? "error" : "warn"}>{r.status}</Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="wa-help">Retry re-sends only failed/pending recipients. Already-sent messages are never repeated (stable idempotency keys).</div>
+          </> : <div className="empty-state"><p>No sending results yet.</p><small>Review and confirm a send to see per-recipient status.</small></div>}
+        </div>
+      )}
+      <div className="wa-divider" />
 
       <div className="wa-section-title">
         <div>

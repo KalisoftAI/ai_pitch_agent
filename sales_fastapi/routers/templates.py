@@ -361,6 +361,11 @@ def _template_out(row: MessageTemplate) -> dict[str, Any]:
         "category": row.category or "",
         "variables": [str(v) for v in variables],
         "is_active": bool(row.is_active),
+        "user_id": row.user_id or 0,
+        # System/predefined templates have user_id=0; manual templates are
+        # owned by the signed-in user. The UI uses this to offer Delete only
+        # for user-created rows (no schema change required).
+        "is_user_created": bool(row.user_id),
         "created_at": str(row.created_at),
         "updated_at": str(row.updated_at),
     }
@@ -417,11 +422,35 @@ def create_template(
 ):
     variables = payload.variables or variables_used(payload.subject + " " + payload.body)
     channel = (payload.channel or "email").lower()
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Template name is required")
+    if not (payload.body or "").strip():
+        raise HTTPException(status_code=400, detail="Message content is required")
+    # Prevent accidental duplicate templates (e.g. double-clicking Save or
+    # duplicating the same card twice). Import/seed endpoints are unaffected:
+    # they upsert against the same model directly.
+    duplicate = (
+        db.query(MessageTemplate)
+        .filter(
+            MessageTemplate.user_id == user.id,
+            MessageTemplate.channel == channel,
+            func.lower(MessageTemplate.name) == name.lower(),
+        )
+        .first()
+    )
+    if duplicate is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f'A {channel} template named "{name}" already exists. Edit it or use Duplicate to create a copy.',
+        )
     if channel in {"whatsapp", "wechat"} and looks_html(payload.body):
         raise HTTPException(
             status_code=400,
             detail="WhatsApp/WeChat templates must be plain text - HTML is rejected (never auto-converted). Create a separate WhatsApp version.",
         )
+    payload.name = name
+    payload.channel = channel
     template = MessageTemplate(
         user_id=user.id, **payload.model_dump(exclude={"variables"}), variables=variables
     )
