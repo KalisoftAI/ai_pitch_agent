@@ -51,11 +51,14 @@ def _existing_status(db: Session, user: User) -> dict[str, Any]:
     return {
         "enabled": settings.WHATSAPP_ENABLED,
         "gateway_url": gateway.base_url,
+        "provider": gateway.active_provider,
+        "daily_cap": min(49, max(1, int(settings.WHATSAPP_DAILY_CAP or 49))),
         "queued": db.query(WhatsAppMessage).filter(WhatsAppMessage.user_id == user.id).count(),
         "gateway": gateway.health(),
     }
 
 
+<<<<<<< HEAD
 def _baileys_status() -> dict[str, Any]:
     gateway = BaileysGateway()
     status = gateway.health()
@@ -110,6 +113,18 @@ def set_integration(
     return {"integration": selected, "selected": selected}
 
 
+=======
+@router.get("/qr")
+def whatsapp_qr(user: User = Depends(get_current_user)):
+    gateway = WechatyGateway()
+    return {
+        "enabled": settings.WHATSAPP_ENABLED,
+        "daily_cap": min(49, max(1, int(settings.WHATSAPP_DAILY_CAP or 49))),
+        **gateway.qr(),
+    }
+
+
+>>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
 @router.get("/messages", response_model=list[WhatsAppMessageOut])
 def list_messages(
     limit: int = 50,
@@ -130,7 +145,10 @@ def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: Use
         raise HTTPException(status_code=503, detail="WhatsApp channel is disabled")
     gateway = WechatyGateway()
     try:
-        result = gateway.send_text(payload.to, payload.text)
+        if payload.image_url:
+            result = gateway.send_image(payload.to, payload.text, payload.image_url)
+        else:
+            result = gateway.send_text(payload.to, payload.text)
     except Exception as exc:  # noqa: BLE001 - surfaced as 502
         raise HTTPException(status_code=502, detail=f"Wechaty gateway error: {exc}") from exc
     record = WhatsAppMessage(

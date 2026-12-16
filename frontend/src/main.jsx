@@ -5,7 +5,7 @@ import {
   CircleAlert, Clock, Database, FileText, Link2, LogOut, Mail, MapPin, Menu, MessageSquarePlus, Mic, Plus, RefreshCw,
   ScanLine, Search, Send, Settings2, ShieldCheck, Sparkles, Square, Star, Trash2, UploadCloud, Users, Video, X,
 } from "lucide-react";
-import { InstoreSummaryCard, KnowledgeGraphReview, MarketingCompanies, SalesBi, SalesOpsStudio, TallySalesPanel } from "./features.jsx";
+import { FieldSalesTracker, GcsUiAssetsPanel, InstoreSummaryCard, KnowledgeGraphReview, MarketingCompanies, MarketingData, SalesBi, SalesOpsStudio, TallySalesPanel } from "./features.jsx";
 import { KALIKA_LOGO, KALISOFT_LOGO } from "./branding.js";
 import "./styles.css";
 
@@ -47,7 +47,7 @@ function App() {
 
   useEffect(() => {
     const navigate = (event) => {
-      if (["marketing", "contacts", "outreach", "graph-review"].includes(event.detail)) {
+      if (["marketing", "marketing-data", "contacts", "outreach", "graph-review"].includes(event.detail)) {
         setTab(event.detail);
         setMobileNav(false);
       }
@@ -90,9 +90,11 @@ function App() {
           <NavItem icon={BarChart3} label="Sales analytics" active={tab === "sales-bi"} onClick={() => { setTab("sales-bi"); setMobileNav(false); }} />
           <NavItem icon={Send} label="Outreach" active={tab === "outreach"} onClick={() => { setTab("outreach"); setMobileNav(false); }} />
           <NavItem icon={ScanLine} label="Sales Ops" active={tab === "sales-ops"} onClick={() => { setTab("sales-ops"); setMobileNav(false); }} />
+          <NavItem icon={Database} label="Marketing data" active={tab === "marketing-data"} onClick={() => { setTab("marketing-data"); setMobileNav(false); }} />
           {config.knowledge_graph_review_enabled && <NavItem icon={Link2} label="Graph review" active={tab === "graph-review"} onClick={() => { setTab("graph-review"); setMobileNav(false); }} />}
           <NavItem icon={Users} label="Contacts" active={tab === "contacts"} onClick={() => { setTab("contacts"); setMobileNav(false); }} />
           <NavItem icon={Mic} label="Field desk" active={tab === "field"} onClick={() => { setTab("field"); setMobileNav(false); }} />
+          <NavItem icon={MapPin} label="Field Tracker" active={tab === "visits"} onClick={() => { setTab("visits"); setMobileNav(false); }} />
           <NavItem icon={Mail} label="Email connections" active={tab === "email"} onClick={() => { setTab("email"); setMobileNav(false); }} />
           <NavItem icon={Clock} label="Scheduler" active={tab === "scheduler"} onClick={() => { setTab("scheduler"); setMobileNav(false); }} />
           <NavItem icon={BarChart3} label="KPIs" active={tab === "kpis"} onClick={() => { setTab("kpis"); setMobileNav(false); }} />
@@ -106,19 +108,20 @@ function App() {
       </aside>
       {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)} />}
       <main className="main">
-        <header className="topbar"><div className="topbar-left"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation menu"><Menu size={25} /><span>Menu</span></button><button className="icon-button" onClick={() => setTab("overview")} aria-label="Back"><ArrowLeft size={18} /></button><button className="icon-button" onClick={() => window.location.reload()} aria-label="Refresh"><RefreshCw size={18} /></button></div><div className="topbar-title"><div className="eyebrow">{isKalikaUser ? "KALIKA ENTERPRISES" : "KALISOFT AI"} / SALES PIPELINE</div><h1>{tab === "overview" ? "Good work starts with a clear signal." : tab === "sales-bi" ? "Sales analytics & BI" : tab === "graph-review" ? "Knowledge graph review" : tab === "contacts" ? "Contacts" : tab === "email" ? "Email connections" : tab === "scheduler" ? "Scheduler" : tab === "kpis" ? "Business KPIs" : tab === "feedback" ? "Feedback" : tab === "field" ? "Field desk" : tab === "sales-ops" ? "Sales Ops & AI Studio" : tab === "uat" ? "UAT & operations" : tab === "visits" ? "Company visits" : "Outreach - templates - contacts - mail"}</h1></div><div className="topbar-actions"><EnvBadge env={health?.env} /><button className="text-button" onClick={() => setTour(true)}><Sparkles size={15} /> Take the tour</button><span className="live-dot"><i /> API healthy</span><button className="icon-button" aria-label="Email connections" title="Email connections" onClick={() => setTab("email")}><Settings2 size={18} /></button></div></header>
-        {tab === "overview" && <Overview onNavigate={setTab} onNotice={setNotice} health={health} setHealth={setHealth} />}
+        <header className="topbar"><div className="topbar-left"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation menu"><Menu size={25} /><span>Menu</span></button><button className="icon-button" onClick={() => setTab("overview")} aria-label="Back"><ArrowLeft size={18} /></button><button className="icon-button" onClick={() => window.location.reload()} aria-label="Refresh"><RefreshCw size={18} /></button></div><div className="topbar-title"><div className="eyebrow">{isKalikaUser ? "KALIKA ENTERPRISES" : "KALISOFT AI"} / SALES PIPELINE</div><h1>{tab === "overview" ? "Good work starts with a clear signal." : tab === "sales-bi" ? "Sales analytics & BI" : tab === "graph-review" ? "Knowledge graph review" : tab === "contacts" ? "Contacts" : tab === "email" ? "Email connections" : tab === "scheduler" ? "Scheduler" : tab === "kpis" ? "Business KPIs" : tab === "feedback" ? "Feedback" : tab === "field" ? "Field desk" : tab === "sales-ops" ? "Sales Ops & AI Studio" : tab === "marketing-data" ? "Customer Engagement Desk" : tab === "uat" ? "UAT & operations" : tab === "visits" ? "Company visits" : "Outreach - templates - contacts - mail"}</h1></div><div className="topbar-actions"><EnvBadge env={health?.env} /><button className="text-button" onClick={() => setTour(true)}><Sparkles size={15} /> Take the tour</button><span className="live-dot"><i /> API healthy</span><button className="icon-button" aria-label="Email connections" title="Email connections" onClick={() => setTab("email")}><Settings2 size={18} /></button></div></header>
+        {tab === "overview" && <Overview config={config} onNavigate={setTab} onNotice={setNotice} health={health} setHealth={setHealth} />}
         {tab === "sales-bi" && <SalesBi onNotice={setNotice} />}
         {tab === "graph-review" && config.knowledge_graph_review_enabled && <KnowledgeGraphReview onNotice={setNotice} user={user} config={config} />}
         {tab === "contacts" && <Contacts onNotice={setNotice} onNavigate={setTab} />}
         {tab === "email" && <EmailConnections onNotice={setNotice} config={config} />}
         {tab === "outreach" && <MarketingCompanies onNotice={setNotice} />}
         {tab === "sales-ops" && <SalesOpsStudio onNotice={setNotice} user={user} />}
+        {tab === "marketing-data" && <MarketingData onNotice={setNotice} />}
         {tab === "scheduler" && <Scheduler onNotice={setNotice} />}
         {tab === "kpis" && <Kpis onNotice={setNotice} />}
         {tab === "feedback" && <Feedback onNotice={setNotice} />}
         {tab === "field" && <FieldDesk onNotice={setNotice} user={user} onNavigate={setTab} />}
-        {tab === "visits" && <Visits onNotice={setNotice} />}
+        {tab === "visits" && <FieldSalesTracker onNotice={setNotice} user={user} />}
         {tab === "uat" && config.knowledge_graph_review_enabled && <UatOps onNotice={setNotice} />}
       </main>
       {tour && <Walkthrough onClose={() => setTour(false)} />}
@@ -132,7 +135,7 @@ async function requestPublicConfig() { const response = await fetch(`${API}/conf
 function LoadingScreen() { return <div className="loading-screen"><img src={KALISOFT_LOGO} alt="Kalisoft AI" className="brand-logo" /><span>Preparing your workspace...</span></div>; }
 
 function Login({ config, onLogin, onNotice }) {
-  const [email, setEmail] = useState("ai.solutions@kalisoftai.in");
+  const [email, setEmail] = useState("ai.solutions@kalisoftiai.in");
   const [busy, setBusy] = useState(false);
   const [pwForm, setPwForm] = useState({ username: "", password: "" });
   const [pwBusy, setPwBusy] = useState(false);
@@ -307,12 +310,12 @@ function HowItWorks({ stats, onNavigate }) {
   );
 }
 
-function Overview({ onNavigate, onNotice, health, setHealth }) {
+function Overview({ config, onNavigate, onNotice, health, setHealth }) {
   const [stats, setStats] = useState(null);
   const [contacts, setContacts] = useState([]);
   const refresh = async () => { try { const [nextStats, nextContacts, nextHealth] = await Promise.all([request("/contacts/stats"), request("/contacts?q=") , request("/health")]); setStats(nextStats); setContacts(nextContacts.slice(0, 5)); setHealth(nextHealth); } catch (error) { onNotice({ type: "error", text: error.message }); } };
   useEffect(() => { refresh(); }, []);
-  return <div className="content"><div className="welcome-row"><div><div className="section-kicker">MONDAY, SEPTEMBER 14, 2026</div><h2>Pipeline at a glance</h2><p className="muted">A quiet view of what needs your attention next.</p></div><button className="primary-button" onClick={() => onNavigate("contacts")}><Plus size={17} /> Add contact</button></div><HowItWorks stats={stats} /><div className="metric-grid"><Metric label="Total contacts" value={stats?.total ?? "--"} detail="across your workspace" icon={Users} /><Metric label="Ready to reach" value={stats ? Object.values(stats.by_intent || {}).reduce((sum, value) => sum + value, 0) : "--"} detail="classified signals" icon={Sparkles} accent /><Metric label="API status" value={health?.status === "healthy" ? "Live" : "--"} detail={health?.database === "ok" ? "database connected" : "checking services"} icon={Activity} /></div><div className="two-column"><section className="panel"><div className="panel-heading"><div><div className="section-kicker">RECENTLY ADDED</div><h3>Latest contacts</h3></div><button className="text-button" onClick={() => onNavigate("contacts")}>View all <ArrowUpRight size={15} /></button></div><ContactRows contacts={contacts} /></section><section className="panel signal-panel"><div className="panel-heading"><div><div className="section-kicker">SYSTEM PULSE</div><h3>Connected services</h3></div><button className="icon-button" onClick={refresh} aria-label="Refresh services"><RefreshCw size={17} /></button></div><Service status={health?.database === "ok"} icon={Database} label="PostgreSQL / SQLite" value={health?.database === "ok" ? "Connected" : "Degraded"} /><Service status={health?.gcs_available} icon={UploadCloud} label="Google Cloud Storage" value={health?.gcs_available ? "Available" : "Optional"} /><Service status={health?.google_signin_configured} icon={ShieldCheck} label="Google Sign-In" value={health?.google_signin_configured ? "Configured" : "Not configured"} /></section></div><div className="two-column"><TallySalesPanel onNotice={onNotice} compact /><InstoreSummaryCard onNotice={onNotice} /></div><SecurityTrust /></div>;
+  return <div className="content"><div className="welcome-row"><div><div className="section-kicker">MONDAY, SEPTEMBER 14, 2026</div><h2>Pipeline at a glance</h2><p className="muted">A quiet view of what needs your attention next.</p></div><button className="primary-button" onClick={() => onNavigate("contacts")}><Plus size={17} /> Add contact</button></div><HowItWorks stats={stats} /><div className="metric-grid"><Metric label="Total contacts" value={stats?.total ?? "--"} detail="across your workspace" icon={Users} /><Metric label="Ready to reach" value={stats ? Object.values(stats.by_intent || {}).reduce((sum, value) => sum + value, 0) : "--"} detail="classified signals" icon={Sparkles} accent /><Metric label="API status" value={health?.status === "healthy" ? "Live" : "--"} detail={health?.database === "ok" ? "database connected" : "checking services"} icon={Activity} /></div><div className="two-column"><section className="panel"><div className="panel-heading"><div><div className="section-kicker">RECENTLY ADDED</div><h3>Latest contacts</h3></div><button className="text-button" onClick={() => onNavigate("contacts")}>View all <ArrowUpRight size={15} /></button></div><ContactRows contacts={contacts} /></section><section className="panel signal-panel"><div className="panel-heading"><div><div className="section-kicker">SYSTEM PULSE</div><h3>Connected services</h3></div><button className="icon-button" onClick={refresh} aria-label="Refresh services"><RefreshCw size={17} /></button></div><Service status={health?.database === "ok"} icon={Database} label="PostgreSQL / SQLite" value={health?.database === "ok" ? "Connected" : "Degraded"} /><Service status={health?.gcs_available} icon={UploadCloud} label="Google Cloud Storage" value={health?.gcs_available ? "Available" : "Optional"} /><Service status={health?.google_signin_configured} icon={ShieldCheck} label="Google Sign-In" value={health?.google_signin_configured ? "Configured" : "Not configured"} /></section></div><div className="two-column"><TallySalesPanel onNotice={onNotice} compact /><InstoreSummaryCard onNotice={onNotice} /></div><GcsUiAssetsPanel enabled={Boolean(config?.ui_assets_enabled)} onNotice={onNotice} /><SecurityTrust /></div>;
 }
 
 function Metric({ label, value, detail, icon: Icon, accent }) { return <div className={`metric ${accent ? "accent" : ""}`}><div className="metric-icon"><Icon size={18} /></div><div className="metric-label">{label}</div><div className="metric-value">{value}</div><div className="metric-detail">{detail}</div></div>; }

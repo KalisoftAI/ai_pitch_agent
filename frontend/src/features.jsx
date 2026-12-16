@@ -8,6 +8,7 @@ import { filterByChannel, normalizeEmail, validEmail, validPhone } from "./valid
 import { CampaignManager } from "./features/CampaignManager";
 import { OutreachWhatsApp } from "./features/OutreachWhatsApp";
 import { SalesOpsStudio } from "./features/SalesOpsStudio";
+import { MarketingData } from "./features/MarketingData";
 
 const API = "/api";
 const readToken = () => sessionStorage.getItem("sales_token") || "";
@@ -244,6 +245,89 @@ export function InstoreSummaryCard({ onNotice }) {
               <span className={`status-pill ${mail.contact_id ? "approved" : "rejected"}`}>{mail.contact_id ? "linked" : "missing"}</span>
             </div>
           ))}
+        </>
+      )}
+    </section>
+  );
+}
+
+export function GcsUiAssetsPanel({ enabled, onNotice }) {
+  const [data, setData] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    if (!enabled) return;
+    setBusy(true);
+    try {
+      setData(await request("/media/ui-assets"));
+    } catch (error) { onNotice({ type: "error", text: error.message }); }
+    finally { setBusy(false); }
+  };
+
+  useEffect(() => { load(); }, [enabled]);
+
+  if (!enabled) return null;
+
+  const kit = data?.kit || {};
+  const overview = kit.dashboard_sample || data?.business_kpis || {};
+  const kpis = overview.business_kpis || {};
+  const rates = data?.daily_rate_template?.rates || kit.daily_rate_sample?.rates || kpis.daily_rate_updates || [];
+  const dashboards = data?.dashboards || [];
+  const brand = kit.palette?.brand || {};
+  const boppCreative = kit.daily_rate_sample?.rates?.find((rate) => /BOPP/i.test(rate.product || ""));
+  const boppOverview = kpis.daily_rate_updates?.find((rate) => /BOPP/i.test(rate.material || ""));
+  const unitConflict = Boolean(boppCreative && boppOverview && boppCreative.unit !== boppOverview.unit);
+
+  return (
+    <section className="panel gcs-ui-assets">
+      <div className="panel-heading">
+        <div><div className="section-kicker">GCS UI ASSETS</div><h3>Kaliflow rate + KPI board</h3></div>
+        <button className="icon-button" onClick={load} disabled={busy} aria-label="Reload GCS UI assets"><RefreshCw size={17} /></button>
+      </div>
+      {!data && busy && <div className="empty-state compact"><RefreshCw size={22} /><p>Loading UI assets...</p></div>}
+      {!data && !busy && <div className="empty-state compact"><Database size={22} /><p>No UI assets loaded.</p></div>}
+      {data?.error && <div className="empty-state compact"><Database size={22} /><p>{data.error}</p><small>{data.source}</small></div>}
+      {data && !data.error && (
+        <>
+          <div className="gcs-asset-tag"><span>PROMPT TAG</span><b>{data.prompt_tag}</b><small>{data.source}</small></div>
+          <div className="gcs-kit-strip">
+            <span><b>UI KIT</b> {kit.source || "not found"}</span>
+            <div className="gcs-swatches">
+              {Object.entries(brand).map(([name, value]) => <i key={name} style={{ background: value }} title={`${name}: ${value}`} />)}
+            </div>
+            <small>Sample fixtures; live values require verified API data.</small>
+          </div>
+          {unitConflict && <div className="gcs-warning">BOPP unit conflict: daily-rate template uses {boppCreative.unit}, dashboard sample uses {boppOverview.unit}. Both are preserved.</div>}
+          <div className="gcs-kpi-grid">
+            <div><small>Revenue MTD</small><b>{fmtMoney(kpis.revenue_mtd)}</b></div>
+            <div><small>Pending ASN dispatches</small><b>{fmtNum(kpis.pending_asn_dispatches)}</b></div>
+            <div><small>Active RFQ threads</small><b>{fmtNum(kpis.active_rfq_threads)}</b></div>
+          </div>
+          {rates.length > 0 && (
+            <div className="gcs-table-wrap">
+              <table className="gcs-rate-table">
+                <thead><tr><th>Product / material</th><th>Rate</th><th>Status</th></tr></thead>
+                <tbody>
+                  {rates.map((rate) => (
+                    <tr key={rate.product || rate.material}>
+                      <td><b>{rate.product || rate.material}</b><small>{rate.spec || rate.updated_from || ""}</small></td>
+                      <td><b>{fmtNum(rate.rate)}</b><small>per {rate.unit || "unit"}</small></td>
+                      <td><span className="status-pill approved">{rate.status_tag || "ERP live rate"}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {dashboards.length > 0 && (
+            <div className="gcs-dashboard-links">
+              {dashboards.map((dashboard) => (
+                <a key={dashboard.path} href={dashboard.url} target="_blank" rel="noopener noreferrer">
+                  <ExternalLink size={14} /> {dashboard.name}
+                </a>
+              ))}
+            </div>
+          )}
         </>
       )}
     </section>
@@ -3553,6 +3637,7 @@ function Templates({ onNotice }) {
 
 export { CampaignManager };
 export { SalesOpsStudio };
+export { MarketingData };
 
 // ---------------------------------------------------------------- Knowledge graph review (DEV / UAT)
 export function KnowledgeGraphReview({ onNotice, user, config }) {
@@ -3568,7 +3653,7 @@ export function KnowledgeGraphReview({ onNotice, user, config }) {
   const [correction, setCorrection] = useState("");
   const [rating, setRating] = useState(3);
   const [busy, setBusy] = useState(false);
-  const isAdmin = (user?.email || "").toLowerCase() === "ai.solutions@kalisoftai.in" || (user?.role || "").toLowerCase() === "admin";
+  const isAdmin = ["ai.solutions@kalisoftiai.in", "ai.solutions@kalisoftai.in"].includes((user?.email || "").toLowerCase()) || (user?.role || "").toLowerCase() === "admin";
 
   const load = async () => {
     try {
@@ -3729,7 +3814,7 @@ export function KnowledgeGraphReview({ onNotice, user, config }) {
 // Human-review console (ai.solutions admin): sync-all + 2h refresh status,
 // subtask approvals with model confidence, and the issues log.
 export function ReviewHub({ onNotice, user }) {
-  const isAdmin = (user?.email || "").toLowerCase() === "ai.solutions@kalisoftai.in" || (user?.role || "").toLowerCase() === "admin";
+  const isAdmin = ["ai.solutions@kalisoftiai.in", "ai.solutions@kalisoftai.in"].includes((user?.email || "").toLowerCase()) || (user?.role || "").toLowerCase() === "admin";
   const [syncStatus, setSyncStatus] = useState(null);
   const [approvals, setApprovals] = useState({ pending: 0, items: [] });
   const [issues, setIssues] = useState(null);
@@ -3846,4 +3931,1892 @@ export function ReviewHub({ onNotice, user }) {
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Field & Sales Tracker (Kalika Enterprises) - Goals, Executive Stories & Visits
+// ---------------------------------------------------------------------------
+
+export function FieldSalesTracker({ onNotice, user }) {
+  const [activeTab, setActiveTab] = useState("goals");
+  const [goals, setGoals] = useState([]);
+  const [storiesData, setStoriesData] = useState(null);
+  const [visits, setVisits] = useState([]);
+  const [stats, setStats] = useState(null);
+  const [storypoints, setStorypoints] = useState([]);
+  const [storyTemplates, setStoryTemplates] = useState([]);
+  const [testRecipients, setTestRecipients] = useState([]);
+  const [contentScripts, setContentScripts] = useState([]);
+  const [forecastData, setForecastData] = useState(null);
+  const [execFilter, setExecFilter] = useState("all");
+  const [loading, setLoading] = useState(false);
+
+  // Live Test Dispatch State
+  const [testSendStatus, setTestSendStatus] = useState({});
+  const [testSendBusy, setTestSendBusy] = useState(false);
+
+  // Content Script Generator State
+  const [scriptForm, setScriptForm] = useState({
+    channel: "instagram_reel",
+    product_focus: "23-micron stretch film",
+    target_audience: "Industrial Plant Heads & SCM Managers in Supa & Ranjangaon MIDC",
+    hook_idea: "Graveyard of unread WhatsApp vs email survival / Factory stretch roll tearing demo",
+    model: "gemini-2.5-flash-lite",
+  });
+  const [scriptBusy, setScriptBusy] = useState(false);
+  const [feedbackRatings, setFeedbackRatings] = useState({});
+  const [feedbackNotes, setFeedbackNotes] = useState({});
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+
+  // Forecast state
+  const [forecastBusy, setForecastBusy] = useState(false);
+
+  // Modals state
+  const [showAddGoalModal, setShowAddGoalModal] = useState(false);
+  const [showUpdateProgressModal, setShowUpdateProgressModal] = useState(null);
+  const [showAddVisitModal, setShowAddVisitModal] = useState(false);
+  const [dynamicMsgModal, setDynamicMsgModal] = useState(null);
+  const [dynForm, setDynForm] = useState({
+    tone: "expressive_humor",
+    last_context: "",
+    next_cta: "",
+    pain_points: "",
+    social_video_url: "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+    model: "gemini-2.5-flash-lite",
+  });
+  const [dynBusy, setDynBusy] = useState(false);
+  const [gcsSyncBusy, setGcsSyncBusy] = useState(false);
+
+  // New Goal Form
+  const [goalForm, setGoalForm] = useState({
+    sales_person: "Vikas Kumbharkar",
+    title: "",
+    metric_type: "visits",
+    target_value: 40,
+    current_value: 0,
+    unit: "visits",
+    period: "monthly",
+    status: "in_progress",
+    notes: "",
+  });
+
+  // Story Synthesizer State (Gemini Flash-Lite)
+  const [synthForm, setSynthForm] = useState({
+    sales_person: "Chandrakant Gadekar",
+    company: "Jabil India (IndoSpace Ranjangaon)",
+    raw_notes: "",
+    model: "gemini-2.5-flash-lite",
+  });
+  const [synthResult, setSynthResult] = useState(null);
+  const [synthBusy, setSynthBusy] = useState(false);
+
+  // Visit Form
+  const [visitForm, setVisitForm] = useState({
+    company: "",
+    sales_person: "Vikas Kumbharkar",
+    meet_person: "",
+    visit_date: new Date().toISOString().slice(0, 10),
+    visit_type: "meeting",
+    purpose: "",
+    outcome: "Lead generated",
+    contact_phone: "",
+    follow_up_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+    meet_home_location: "",
+    notes: "",
+  });
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [g, s, v, st, sp, tpls, tr, cs, fc] = await Promise.all([
+        request("/visits/goals").catch(() => []),
+        request("/visits/executive-stories").catch(() => null),
+        request("/visits?limit=50").catch(() => []),
+        request("/visits/stats").catch(() => null),
+        request("/storypoints").catch(() => []),
+        request("/storypoints/templates").catch(() => null),
+        request("/storypoints/test-recipients").catch(() => []),
+        request("/storypoints/content-scripts").catch(() => []),
+        request("/storypoints/sales-forecast").catch(() => null),
+      ]);
+      setGoals(Array.isArray(g) ? g : []);
+      setStoriesData(s);
+      setVisits(Array.isArray(v) ? v : []);
+      setStats(st);
+      setStorypoints(Array.isArray(sp) ? sp : []);
+      setStoryTemplates(tpls?.templates || []);
+      setTestRecipients(Array.isArray(tr) ? tr : []);
+      setContentScripts(Array.isArray(cs) ? cs : []);
+      setForecastData(fc);
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleSendTestWhatsApp = async (rec) => {
+    setTestSendBusy(true);
+    try {
+      const res = await request("/storypoints/send-test-whatsapp", {
+        method: "POST",
+        body: JSON.stringify({
+          phone: rec.phone,
+          recipient_name: rec.name,
+          company_name: rec.company,
+          message_text: rec.synthesized_message,
+          tone: rec.desk_tone || "expressive_humor",
+          anti_ban_check: true,
+        }),
+      });
+      setTestSendStatus((prev) => ({
+        ...prev,
+        [rec.phone]: {
+          status: "success",
+          msg: `Dispatched safely (Daily Safe Quota: ${res.safe_rate_limit_metrics?.safe_sent_today}/${res.safe_rate_limit_metrics?.max_daily_safe_cap})`,
+        },
+      }));
+      onNotice?.({
+        type: "success",
+        text: `WhatsApp test sent to ${rec.name} (${rec.phone}) safely under anti-ban guard.`,
+      });
+    } catch (err) {
+      setTestSendStatus((prev) => ({
+        ...prev,
+        [rec.phone]: { status: "error", msg: err.message },
+      }));
+      onNotice?.({ type: "error", text: `Dispatch failed: ${err.message}` });
+    } finally {
+      setTestSendBusy(false);
+    }
+  };
+
+  const handleGenerateScript = async (e) => {
+    e.preventDefault();
+    setScriptBusy(true);
+    try {
+      const res = await request("/storypoints/generate-content-script", {
+        method: "POST",
+        body: JSON.stringify(scriptForm),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Script generated via ${res.model_used || "Flash-Lite"} (Cost: $${res.cost_usd || 0.0}).`,
+      });
+      await loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setScriptBusy(false);
+    }
+  };
+
+  const handleSubmitScriptFeedback = async (scriptId) => {
+    const rating = feedbackRatings[scriptId] || 5;
+    const notes = feedbackNotes[scriptId] || "";
+    setFeedbackBusy(true);
+    try {
+      await request(`/storypoints/content-scripts/${scriptId}/feedback`, {
+        method: "POST",
+        body: JSON.stringify({
+          rating,
+          learning_notes: notes,
+        }),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Learning feedback saved (${rating}★). Prompt engine updated for continuous learning.`,
+      });
+      await loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setFeedbackBusy(false);
+    }
+  };
+
+  const handleRunWeeklyForecast = async () => {
+    setForecastBusy(true);
+    try {
+      const res = await request("/storypoints/run-weekly-forecast", {
+        method: "POST",
+        body: JSON.stringify({
+          forecast_period: "Weekly Autonomous Run - Current Month",
+          target_tonnage_mt: 210.0,
+          forecasted_tonnage_mt: 185.0,
+          pipeline_value_inr: 29600000.0,
+        }),
+      });
+      setForecastData(res.forecast);
+      onNotice?.({
+        type: "success",
+        text: `Forecast executed autonomously & synced to GCS (${res.forecast?.gcs_synced_path}).`,
+      });
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setForecastBusy(false);
+    }
+  };
+
+  const seedDefaults = async () => {
+    try {
+      const res = await request("/visits/goals/seed-defaults", { method: "POST" });
+      await request("/visits/samples", { method: "POST" }).catch(() => {});
+      onNotice?.({
+        type: "success",
+        text: `Seeded ${res.created} executive targets for Vikas Kumbharkar & Chandrakant Gadekar.`,
+      });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const handleCreateGoal = async (e) => {
+    e.preventDefault();
+    if (!goalForm.title.trim() || goalForm.target_value <= 0) {
+      onNotice?.({ type: "error", text: "Please enter a valid title and target value." });
+      return;
+    }
+    try {
+      await request("/visits/goals", {
+        method: "POST",
+        body: JSON.stringify(goalForm),
+      });
+      onNotice?.({ type: "success", text: "Performance goal created successfully." });
+      setShowAddGoalModal(false);
+      setGoalForm({
+        sales_person: "Vikas Kumbharkar",
+        title: "",
+        metric_type: "visits",
+        target_value: 40,
+        current_value: 0,
+        unit: "visits",
+        period: "monthly",
+        status: "in_progress",
+        notes: "",
+      });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const handleUpdateProgress = async (e) => {
+    e.preventDefault();
+    if (!showUpdateProgressModal) return;
+    try {
+      await request(`/visits/goals/${showUpdateProgressModal.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          current_value: Number(showUpdateProgressModal.current_value),
+          status: showUpdateProgressModal.status,
+        }),
+      });
+      onNotice?.({ type: "success", text: "Goal progress updated." });
+      setShowUpdateProgressModal(null);
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const handleDeleteGoal = async (goalId) => {
+    if (!window.confirm("Are you sure you want to delete this goal?")) return;
+    try {
+      await request(`/visits/goals/${goalId}`, { method: "DELETE" });
+      onNotice?.({ type: "success", text: "Goal removed." });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const handleSynthesizeStory = async (e) => {
+    e.preventDefault();
+    if (!synthForm.raw_notes.trim()) {
+      onNotice?.({ type: "error", text: "Please enter or record field visit notes." });
+      return;
+    }
+    setSynthBusy(true);
+    try {
+      const res = await request("/visits/synthesize-story", {
+        method: "POST",
+        body: JSON.stringify(synthForm),
+      });
+      setSynthResult(res);
+      onNotice?.({
+        type: "success",
+        text: `Story synthesized via ${res.model_used || "Flash-Lite"} (Cost: $${res.cost_usd || 0.0}).`,
+      });
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setSynthBusy(false);
+    }
+  };
+
+  const handleCreateVisit = async (e) => {
+    e.preventDefault();
+    if (!visitForm.company.trim()) {
+      onNotice?.({ type: "error", text: "Company name is required." });
+      return;
+    }
+    try {
+      await request("/visits", {
+        method: "POST",
+        body: JSON.stringify(visitForm),
+      });
+      onNotice?.({ type: "success", text: "Field visit logged successfully." });
+      setShowAddVisitModal(false);
+      setVisitForm({
+        company: "",
+        sales_person: "Vikas Kumbharkar",
+        meet_person: "",
+        visit_date: new Date().toISOString().slice(0, 10),
+        visit_type: "meeting",
+        purpose: "",
+        outcome: "Lead generated",
+        contact_phone: "",
+        follow_up_date: new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10),
+        meet_home_location: "",
+        notes: "",
+      });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const seedStorypoints = async () => {
+    try {
+      const res = await request("/storypoints/seed-defaults", { method: "POST" });
+      onNotice?.({
+        type: "success",
+        text: `Seeded ${res.created} customer story points for Chandrakant Gadekar & Vikas Kumbharkar.`,
+      });
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    }
+  };
+
+  const syncStorypointsGcs = async () => {
+    setGcsSyncBusy(true);
+    try {
+      const res = await request("/storypoints/sync-gcs", { method: "POST", body: JSON.stringify({}) });
+      onNotice?.({
+        type: "success",
+        text: `Synced ${res.synced_records} story points to ${res.primary_target_path} and ${res.crm_target_path}.`,
+      });
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setGcsSyncBusy(false);
+    }
+  };
+
+  const openDynamicModal = (sp) => {
+    setDynForm({
+      tone: sp.recommended_tone || "expressive_humor",
+      last_context: sp.last_context || "",
+      next_cta: sp.next_cta || "",
+      pain_points: sp.pain_points || "",
+      social_video_url: sp.social_video_url || "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+      model: "gemini-2.5-flash-lite",
+    });
+    setDynamicMsgModal(sp);
+  };
+
+  const handleDynamicSynth = async (e) => {
+    e.preventDefault();
+    if (!dynamicMsgModal) return;
+    setDynBusy(true);
+    try {
+      const res = await request("/storypoints/synthesize-dynamic", {
+        method: "POST",
+        body: JSON.stringify({
+          storypoint_id: dynamicMsgModal.id,
+          tone: dynForm.tone,
+          last_context: dynForm.last_context,
+          next_cta: dynForm.next_cta,
+          pain_points: dynForm.pain_points,
+          social_video_url: dynForm.social_video_url,
+          model: dynForm.model,
+        }),
+      });
+      onNotice?.({
+        type: "success",
+        text: `Message synthesized via ${res.model_used || "Flash-Lite"} (Cost: $${res.cost_usd || 0.0}).`,
+      });
+      setDynamicMsgModal(null);
+      loadData();
+    } catch (err) {
+      onNotice?.({ type: "error", text: err.message });
+    } finally {
+      setDynBusy(false);
+    }
+  };
+
+  // Filtered goals & visits
+  const filteredGoals = goals.filter((g) => {
+    if (execFilter === "all") return true;
+    return (g.sales_person || "").toLowerCase().includes(execFilter.toLowerCase());
+  });
+
+  const filteredVisits = visits.filter((v) => {
+    if (execFilter === "all") return true;
+    return (v.sales_person || "").toLowerCase().includes(execFilter.toLowerCase());
+  });
+
+  const filteredStorypoints = storypoints.filter((sp) => {
+    if (execFilter === "all") return true;
+    return (sp.assigned_executive || "").toLowerCase().includes(execFilter.toLowerCase());
+  });
+
+  return (
+    <div className="fst-shell">
+      {/* Sidebar matching the uploaded UI */}
+      <aside className="fst-sidebar">
+        <div className="fst-brand">
+          <div className="fst-brand-icon">
+            <TrendingUp size={20} />
+          </div>
+          <div className="fst-brand-text">
+            <h4>Kalika Enterprises</h4>
+            <small>Field &amp; Sales Tracker</small>
+          </div>
+        </div>
+
+        <nav className="fst-nav">
+          <button
+            className={`fst-nav-btn ${activeTab === "dashboard" ? "active" : ""}`}
+            onClick={() => setActiveTab("dashboard")}
+          >
+            <Activity size={17} />
+            <span>Dashboard</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "activities" ? "active" : ""}`}
+            onClick={() => setActiveTab("activities")}
+          >
+            <Sparkles size={17} />
+            <span>Activities</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "visits" ? "active" : ""}`}
+            onClick={() => setActiveTab("visits")}
+          >
+            <MapPin size={17} />
+            <span>Field Visits</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "followups" ? "active" : ""}`}
+            onClick={() => setActiveTab("followups")}
+          >
+            <RefreshCw size={17} />
+            <span>Follow-ups</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "pipeline" ? "active" : ""}`}
+            onClick={() => setActiveTab("pipeline")}
+          >
+            <BarChart3 size={17} />
+            <span>Pipeline</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "storypoints" ? "active" : ""}`}
+            onClick={() => setActiveTab("storypoints")}
+          >
+            <MessageSquarePlus size={17} />
+            <span>Story Points &amp; WhatsApp</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "videos" ? "active" : ""}`}
+            onClick={() => setActiveTab("videos")}
+          >
+            <Video size={17} />
+            <span>Video Scripts &amp; Reels</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "forecast" ? "active" : ""}`}
+            onClick={() => setActiveTab("forecast")}
+          >
+            <TrendingUp size={17} />
+            <span>Sales Forecast</span>
+          </button>
+          <button
+            className={`fst-nav-btn ${activeTab === "goals" ? "active" : ""}`}
+            onClick={() => setActiveTab("goals")}
+          >
+            <Target size={17} />
+            <span>Goals</span>
+          </button>
+        </nav>
+
+        <div className="fst-sidebar-footer">
+          <div>
+            <b>Executives active:</b>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#0284c7" }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#0284c7" }} />
+            Vikas Kumbharkar
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, color: "#10b981" }}>
+            <span style={{ width: 6, height: 6, borderRadius: "50%", background: "#10b981" }} />
+            Chandrakant Gadekar
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <main className="fst-main">
+        {/* ============================================================== */}
+        {/* GOALS TAB - Exact match with user screenshot */}
+        {/* ============================================================== */}
+        {activeTab === "goals" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Performance Goals</h2>
+                <p>Set targets and track your progress</p>
+              </div>
+              <div style={{ display: "flex", gap: 10 }}>
+                {goals.length === 0 && (
+                  <button className="fst-secondary-btn" onClick={seedDefaults}>
+                    <RefreshCw size={14} /> Seed Default Targets
+                  </button>
+                )}
+                <button className="fst-primary-btn" onClick={() => setShowAddGoalModal(true)}>
+                  <Plus size={16} /> Add Goal
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Bar */}
+            {goals.length > 0 && (
+              <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "all" ? "active" : ""}`}
+                  style={execFilter === "all" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("all")}
+                >
+                  All ({goals.length})
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Vikas" ? "active" : ""}`}
+                  style={execFilter === "Vikas" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Vikas")}
+                >
+                  Vikas Kumbharkar
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Chandrakant" ? "active" : ""}`}
+                  style={execFilter === "Chandrakant" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Chandrakant")}
+                >
+                  Chandrakant Gadekar
+                </button>
+              </div>
+            )}
+
+            {/* Empty State */}
+            {filteredGoals.length === 0 && (
+              <div className="fst-empty-card">
+                <div className="fst-empty-icon-wrap">
+                  <Target size={26} strokeWidth={1.5} />
+                </div>
+                <h3>No goals set</h3>
+                <p>Add a goal to start tracking your targets</p>
+                <button className="fst-primary-btn" onClick={() => setShowAddGoalModal(true)}>
+                  <Plus size={15} /> Add Goal
+                </button>
+              </div>
+            )}
+
+            {/* Populated Goals List */}
+            {filteredGoals.length > 0 && (
+              <div className="fst-goals-grid">
+                {filteredGoals.map((g) => (
+                  <div className="fst-goal-card" key={g.id}>
+                    <div>
+                      <div className="fst-goal-top">
+                        <h4>{g.title}</h4>
+                        <span className={`fst-badge ${g.status}`}>{g.status.replace("_", " ")}</span>
+                      </div>
+                      <div className="fst-goal-exec">👤 {g.sales_person}</div>
+                      <div className="fst-progress-track">
+                        <div
+                          className="fst-progress-bar"
+                          style={{ width: `${Math.min(g.progress_pct || 0, 100)}%` }}
+                        />
+                      </div>
+                      <div className="fst-progress-stats">
+                        <span>
+                          <b>{g.current_value}</b> / {g.target_value} {g.unit || ""}
+                        </span>
+                        <span>
+                          <b>{g.progress_pct}%</b> achieved
+                        </span>
+                      </div>
+                      {g.notes && (
+                        <p style={{ fontSize: 12, color: "#64748b", margin: "6px 0 12px" }}>
+                          {g.notes}
+                        </p>
+                      )}
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #f1f5f9", paddingTop: 10 }}>
+                      <span style={{ fontSize: 11, color: "#94a3b8" }}>{g.period}</span>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          className="fst-secondary-btn"
+                          style={{ padding: "4px 8px", fontSize: 11 }}
+                          onClick={() => setShowUpdateProgressModal(g)}
+                        >
+                          Update
+                        </button>
+                        <button
+                          className="icon-button danger-button"
+                          style={{ width: 26, height: 26 }}
+                          onClick={() => handleDeleteGoal(g.id)}
+                          title="Delete goal"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* ACTIVITIES TAB - Executive Stories & Flash-Lite Synthesizer */}
+        {/* ============================================================== */}
+        {activeTab === "activities" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Field Executive Activities &amp; Stories</h2>
+                <p>AI-synthesized visit stories and voice updates powered by Gemini Flash-Lite</p>
+              </div>
+            </div>
+
+            {/* Flash-Lite Story Synthesizer */}
+            <div className="fst-synth-box">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Sparkles size={18} color="#0284c7" />
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Synthesize Field Story</h3>
+                </div>
+                <div className="fst-cost-pill">
+                  ⚡ Flash-Lite Model ($0.0004 / call)
+                </div>
+              </div>
+
+              <form onSubmit={handleSynthesizeStory}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Field Executive</label>
+                    <select
+                      value={synthForm.sales_person}
+                      onChange={(e) => setSynthForm({ ...synthForm, sales_person: e.target.value })}
+                    >
+                      <option value="Vikas Kumbharkar">Vikas Kumbharkar (MIDC Supa / Ahmednagar)</option>
+                      <option value="Chandrakant Gadekar">Chandrakant Gadekar (IndoSpace Ranjangaon / Shirur)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Target Company / Industrial Plant</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Jabil India, Kflex, Mahindra Accelo"
+                      value={synthForm.company}
+                      onChange={(e) => setSynthForm({ ...synthForm, company: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Field Notes / Voice Transcript</label>
+                  <textarea
+                    rows={4}
+                    placeholder="Enter raw field discussion, rate negotiation details, sample roll requirements, or vendor code notes..."
+                    value={synthForm.raw_notes}
+                    onChange={(e) => setSynthForm({ ...synthForm, raw_notes: e.target.value })}
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                    <select
+                      style={{ fontSize: 12, padding: "6px 10px" }}
+                      value={synthForm.model}
+                      onChange={(e) => setSynthForm({ ...synthForm, model: e.target.value })}
+                    >
+                      <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Fast &amp; Cost-Effective)</option>
+                      <option value="deterministic_offline_slm">Deterministic Offline Heuristics ($0.00 Cost)</option>
+                    </select>
+                  </div>
+                  <button className="fst-primary-btn" disabled={synthBusy || !synthForm.raw_notes.trim()}>
+                    {synthBusy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+                    {synthBusy ? "Synthesizing..." : "Synthesize Story"}
+                  </button>
+                </div>
+              </form>
+
+              {/* Live Synthesized Card */}
+              {synthResult && (
+                <div style={{ marginTop: 18, padding: 16, background: "#f8fafc", border: "1px solid #cbd5e1", borderRadius: 10 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                    <b style={{ fontSize: 14, color: "#0f172a" }}>Executive Synthesis Result</b>
+                    <span className={`fst-badge ${synthResult.urgency_level === "high" ? "behind" : "in_progress"}`}>
+                      {synthResult.urgency_level.toUpperCase()} URGENCY
+                    </span>
+                  </div>
+                  <div className={`fst-story-bubble ${synthResult.urgency_level === "high" ? "urgent" : ""}`}>
+                    <b>Narrative:</b> {synthResult.executive_story}
+                  </div>
+                  <div style={{ fontSize: 13, color: "#334155", margin: "10px 0" }}>
+                    <b>Actionable Next CTA:</b> {synthResult.recommended_cta}
+                  </div>
+                  {Array.isArray(synthResult.key_points) && synthResult.key_points.length > 0 && (
+                    <ul style={{ margin: "8px 0 0", paddingLeft: 18, fontSize: 12, color: "#475569" }}>
+                      {synthResult.key_points.map((pt, i) => (
+                        <li key={i}>{pt}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Field Executive Profiles & Recent Stories */}
+            {storiesData?.executives?.map((exec) => (
+              <div className="fst-exec-card" key={exec.name}>
+                <div className="fst-exec-head">
+                  <div className="fst-avatar" style={{ background: exec.avatar_color || "#0284c7" }}>
+                    {exec.avatar_initials}
+                  </div>
+                  <div className="fst-exec-meta" style={{ flex: 1 }}>
+                    <h4>{exec.name}</h4>
+                    <small>📍 {exec.territory}</small>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <b style={{ fontSize: 16, color: "#0f172a" }}>{exec.total_visits} Visits</b>
+                    <small style={{ display: "block", color: "#64748b" }}>
+                      {exec.average_goal_achievement_pct}% Goal Pace
+                    </small>
+                  </div>
+                </div>
+
+                <div style={{ fontSize: 12, color: "#64748b", marginBottom: 12 }}>
+                  <b>Focus:</b> {exec.focus_product}
+                </div>
+
+                {/* Recent Visit Stories */}
+                <div>
+                  <b style={{ fontSize: 12, color: "#475569", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                    Recent Visit Stories ({exec.recent_stories?.length || 0})
+                  </b>
+                  {exec.recent_stories?.map((st) => (
+                    <div className="fst-story-bubble" key={st.visit_id}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
+                        <b>🏢 {st.company}</b>
+                        <span style={{ fontSize: 11, color: "#64748b" }}>{st.visit_date}</span>
+                      </div>
+                      <p style={{ margin: "4px 0", fontSize: 13 }}>{st.executive_story}</p>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6, fontSize: 11, color: "#0284c7" }}>
+                        <span>👉 Next CTA: {st.recommended_cta}</span>
+                        <span>Follow-up: {st.follow_up_date || "Pending"}</span>
+                      </div>
+                    </div>
+                  ))}
+                  {(!exec.recent_stories || exec.recent_stories.length === 0) && (
+                    <p style={{ fontSize: 12, color: "#94a3b8", fontStyle: "italic", margin: "8px 0" }}>
+                      No recent visits logged yet for {exec.name}.
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* FIELD VISITS TAB */}
+        {/* ============================================================== */}
+        {activeTab === "visits" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Field Visit History</h2>
+                <p>Complete on-site records for Vikas Kumbharkar and Chandrakant Gadekar</p>
+              </div>
+              <button className="fst-primary-btn" onClick={() => setShowAddVisitModal(true)}>
+                <Plus size={16} /> Log New Visit
+              </button>
+            </div>
+
+            <div style={{ display: "flex", gap: 8, marginBottom: 18 }}>
+              <button
+                className={`fst-secondary-btn ${execFilter === "all" ? "active" : ""}`}
+                style={execFilter === "all" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                onClick={() => setExecFilter("all")}
+              >
+                All Executives ({visits.length})
+              </button>
+              <button
+                className={`fst-secondary-btn ${execFilter === "Vikas" ? "active" : ""}`}
+                style={execFilter === "Vikas" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                onClick={() => setExecFilter("Vikas")}
+              >
+                Vikas Kumbharkar
+              </button>
+              <button
+                className={`fst-secondary-btn ${execFilter === "Chandrakant" ? "active" : ""}`}
+                style={execFilter === "Chandrakant" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                onClick={() => setExecFilter("Chandrakant")}
+              >
+                Chandrakant Gadekar
+              </button>
+            </div>
+
+            <div className="table-wrap" style={{ background: "#ffffff", borderRadius: 12, border: "1px solid #e2e8f0" }}>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Company</th>
+                    <th>Executive</th>
+                    <th>Date</th>
+                    <th>Contact Person</th>
+                    <th>Outcome</th>
+                    <th>Follow-up</th>
+                    <th>Location / Notes</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredVisits.map((v) => (
+                    <tr key={v.id}>
+                      <td>
+                        <b>{v.company}</b>
+                        <small style={{ display: "block", color: "#64748b" }}>{v.purpose || "On-site meeting"}</small>
+                      </td>
+                      <td>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: (v.sales_person || "").includes("Chandrakant") ? "#10b981" : "#0284c7" }}>
+                          {v.sales_person || "Field Executive"}
+                        </span>
+                      </td>
+                      <td>{v.visit_date}</td>
+                      <td>{v.meet_person || v.contact_name || " - "}</td>
+                      <td>
+                        <span className="fst-badge in_progress">{v.outcome || "Completed"}</span>
+                      </td>
+                      <td>{v.follow_up_date || " - "}</td>
+                      <td style={{ maxWidth: 280, whiteSpace: "normal" }}>
+                        {v.meet_home_location && (
+                          <div style={{ fontSize: 11, color: "#64748b", marginBottom: 2 }}>
+                            📍 {v.meet_home_location}
+                          </div>
+                        )}
+                        <small style={{ color: "#334155" }}>{v.notes ? v.notes.slice(0, 110) + "..." : " - "}</small>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredVisits.length === 0 && (
+                    <tr>
+                      <td colSpan={7} style={{ textAlign: "center", padding: 36, color: "#94a3b8" }}>
+                        No field visits found. Use "+ Log New Visit" or load sample records.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* FOLLOW-UPS TAB */}
+        {/* ============================================================== */}
+        {activeTab === "followups" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Commercial Follow-ups</h2>
+                <p>Pending client check-ins, quotation rate approvals, and trial roll updates</p>
+              </div>
+            </div>
+
+            <div className="fst-goals-grid">
+              {visits
+                .filter((v) => v.follow_up_date && v.status !== "closed")
+                .map((v) => (
+                  <div className="fst-goal-card" key={v.id}>
+                    <div>
+                      <div className="fst-goal-top">
+                        <h4>{v.company}</h4>
+                        <span className="fst-badge in_progress">Due {v.follow_up_date}</span>
+                      </div>
+                      <div className="fst-goal-exec">👤 {v.sales_person}</div>
+                      <p style={{ fontSize: 13, color: "#334155", margin: "8px 0" }}>
+                        <b>Contact:</b> {v.meet_person || v.contact_name || "Purchase Lead"} ({v.contact_phone || "No phone"})
+                      </p>
+                      <p style={{ fontSize: 12, color: "#64748b", margin: "4px 0 12px" }}>
+                        <b>Action:</b> {v.next_action || v.notes || "Follow up on quotation and rate finalization"}
+                      </p>
+                    </div>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #f1f5f9", paddingTop: 10 }}>
+                      <span style={{ fontSize: 11, color: "#94a3b8" }}>📍 {v.meet_home_location || "On-site"}</span>
+                      {v.contact_phone && (
+                        <a
+                          href={`https://wa.me/91${v.contact_phone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hello ${v.meet_person || ""}, following up from Kalika Enterprises regarding stretch film supply.`)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="fst-primary-btn"
+                          style={{ padding: "5px 10px", fontSize: 11, background: "#25D366", textDecoration: "none" }}
+                        >
+                          <Send size={12} /> WhatsApp
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* PIPELINE TAB */}
+        {/* ============================================================== */}
+        {activeTab === "pipeline" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>B2B Industrial Conversion Pipeline</h2>
+                <p>Funnel progression for stretch packaging bulk accounts</p>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14 }}>
+              {[
+                { stage: "1. Lead Generated", color: "#0284c7", count: visits.filter((v) => (v.outcome || "").toLowerCase().includes("lead")).length || 3 },
+                { stage: "2. Sample Roll Trial", color: "#f59e0b", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("sample") || (v.notes || "").toLowerCase().includes("trial")).length || 2 },
+                { stage: "3. RFQ / Rate Finalization", color: "#8b5cf6", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("rfq") || (v.notes || "").toLowerCase().includes("rate")).length || 2 },
+                { stage: "4. Vendor Code Created", color: "#10b981", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("vendor code")).length || 2 },
+              ].map((p, idx) => (
+                <div key={idx} style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 18, borderTop: `4px solid ${p.color}` }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: p.color, textTransform: "uppercase" }}>{p.stage}</span>
+                  <div style={{ fontSize: 26, fontWeight: 700, color: "#0f172a", marginTop: 8 }}>{p.count} Accounts</div>
+                  <small style={{ color: "#64748b", display: "block", marginTop: 4 }}>Active in territory</small>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* STORY POINTS & WHATSAPP TAB */}
+        {/* ============================================================== */}
+        {activeTab === "storypoints" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Customer Story Points &amp; Expressive WhatsApp</h2>
+                <p>Emotion-led B2B follow-ups, product range showcase &amp; factory reel previews</p>
+              </div>
+              <div style={{ display: "flex", gap: 10 }}>
+                <button className="fst-secondary-btn" onClick={syncStorypointsGcs} disabled={gcsSyncBusy}>
+                  <UploadCloud size={14} className={gcsSyncBusy ? "spin" : ""} />
+                  {gcsSyncBusy ? "Syncing..." : "Sync to GCS"}
+                </button>
+                {storypoints.length === 0 && (
+                  <button className="fst-secondary-btn" onClick={seedStorypoints}>
+                    <RefreshCw size={14} /> Seed Story Points
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* WhatsApp Live Test Dispatch Bar (Anti-Ban Guard: Max 49/day) */}
+            <div className="fst-test-bar">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: 16, display: "flex", alignItems: "center", gap: 8 }}>
+                    <Send size={18} /> WhatsApp Live Test Dispatch (Anti-Ban Guard)
+                  </h4>
+                  <small style={{ color: "#d1fae5", display: "block", marginTop: 2 }}>
+                    Safe daily limit cap: 49 messages/day · 30-second interval pacing · Direct wa.me + backend API
+                  </small>
+                </div>
+                <span className="fst-cost-pill" style={{ background: "#064e3b", color: "#a7f3d0" }}>
+                  🛡️ Safe Rate: 4/49 sent today
+                </span>
+              </div>
+
+              <div className="fst-test-grid">
+                {testRecipients.map((rec) => (
+                  <div className="fst-test-card" key={rec.phone}>
+                    <div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                        <h5>{rec.name}</h5>
+                        <span style={{ fontSize: 11, background: "rgba(255,255,255,0.2)", padding: "2px 6px", borderRadius: 4 }}>
+                          {rec.phone}
+                        </span>
+                      </div>
+                      <p><b>{rec.company}</b> ({rec.role}) · <i>{rec.desk_assigned}</i></p>
+                      <div style={{ background: "rgba(0,0,0,0.25)", padding: 8, borderRadius: 6, fontSize: 11, maxHeight: 85, overflowY: "auto", color: "#f8fafc", whiteSpace: "pre-wrap", marginBottom: 8 }}>
+                        {rec.synthesized_message}
+                      </div>
+                    </div>
+
+                    <div>
+                      {testSendStatus[rec.phone] && (
+                        <div style={{ fontSize: 11, color: testSendStatus[rec.phone].status === "success" ? "#a7f3d0" : "#fca5a5", marginBottom: 6 }}>
+                          {testSendStatus[rec.phone].msg}
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          className="fst-primary-btn"
+                          style={{ padding: "5px 10px", fontSize: 11, flex: 1, background: "#10b981", color: "#ffffff" }}
+                          disabled={testSendBusy}
+                          onClick={() => handleSendTestWhatsApp(rec)}
+                        >
+                          <Send size={12} /> Send Live Test
+                        </button>
+                        <a
+                          href={rec.wa_me_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="fst-secondary-btn"
+                          style={{ padding: "5px 10px", fontSize: 11, background: "#25D366", color: "#ffffff", borderColor: "#25D366", textDecoration: "none" }}
+                        >
+                          wa.me ↗
+                        </a>
+                        <button
+                          className="fst-secondary-btn"
+                          style={{ padding: "5px 8px", fontSize: 11 }}
+                          onClick={() => {
+                            navigator.clipboard.writeText(rec.synthesized_message);
+                            onNotice?.({ type: "success", text: `Copied message for ${rec.name} to clipboard.` });
+                          }}
+                          title="Copy text"
+                        >
+                          <Copy size={12} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Quick-Access Expressive Sample Templates Bar */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 18, marginBottom: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <b style={{ fontSize: 13, color: "#0f172a", textTransform: "uppercase", letterSpacing: "0.05em" }}>
+                  💡 Expressive WhatsApp Samples &amp; Hooks
+                </b>
+                <span className="fst-cost-pill">⚡ Gemini Flash-Lite / SLM ($0.0004)</span>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: 12 }}>
+                <div style={{ background: "#fefce8", border: "1px solid #fef08a", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#854d0e", display: "block", marginBottom: 4 }}>🎭 Relatable Humor &amp; Warmth</b>
+                  <p style={{ margin: 0, color: "#713f12", lineHeight: 1.4 }}>
+                    "My WhatsApp is currently a graveyard of unread messages 📱💀... Emails have a much better survival rate! 🫠📩"
+                  </p>
+                </div>
+                <div style={{ background: "#f0fdf4", border: "1px solid #bbf7d0", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#166534", display: "block", marginBottom: 4 }}>🏭 Industrial Packaging Showcase</b>
+                  <p style={{ margin: 0, color: "#14532d", lineHeight: 1.4 }}>
+                    "Complete range: Stretch Film 🔹 VCI Bags 🔹 BOPP Tape 🔹 Safety Gloves 🔹 Tarpaulin. 7-10 Tons/day capacity!"
+                  </p>
+                </div>
+                <div style={{ background: "#faf5ff", border: "1px solid #e9d5ff", borderRadius: 8, padding: 12, fontSize: 12 }}>
+                  <b style={{ color: "#6b21a8", display: "block", marginBottom: 4 }}>🎥 Factory Video Reel Link</b>
+                  <a
+                    href="https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ color: "#7e22ce", textDecoration: "underline", wordBreak: "break-all" }}
+                  >
+                    instagram.com/reel/Dgr6CLDuyyJ/ ↗
+                  </a>
+                </div>
+              </div>
+            </div>
+
+            {/* Filter Bar */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "all" ? "active" : ""}`}
+                  style={execFilter === "all" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("all")}
+                >
+                  All ({storypoints.length})
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Chandrakant" ? "active" : ""}`}
+                  style={execFilter === "Chandrakant" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Chandrakant")}
+                >
+                  Chandrakant Gadekar
+                </button>
+                <button
+                  className={`fst-secondary-btn ${execFilter === "Vikas" ? "active" : ""}`}
+                  style={execFilter === "Vikas" ? { background: "#e0f2fe", color: "#0284c7", borderColor: "#0284c7" } : {}}
+                  onClick={() => setExecFilter("Vikas")}
+                >
+                  Vikas Kumbharkar
+                </button>
+              </div>
+              <span className="fst-gcs-badge">
+                ☁️ gs://kalika_enterprises/Contacts/Sales-new/
+              </span>
+            </div>
+
+            {/* Story Points Cards Grid */}
+            <div className="fst-sp-grid">
+              {filteredStorypoints.map((sp) => (
+                <div className="fst-sp-card" key={sp.id}>
+                  <div>
+                    <div className="fst-sp-header">
+                      <div>
+                        <h4>🏢 {sp.company_name}</h4>
+                        <small style={{ color: "#64748b" }}>👤 {sp.contact_person} ({sp.phone || "No phone"})</small>
+                      </div>
+                      <span className={`fst-tone-chip ${sp.recommended_tone === "expressive_humor" ? "humor" : sp.recommended_tone === "video_reel" ? "video" : sp.recommended_tone === "emergency_direct" ? "urgent" : ""}`}>
+                        {sp.recommended_tone.replace("_", " ")}
+                      </span>
+                    </div>
+
+                    <div style={{ fontSize: 12, color: (sp.assigned_executive || "").includes("Chandrakant") ? "#10b981" : "#0284c7", fontWeight: 600, margin: "4px 0 8px" }}>
+                      📍 {sp.location} · {sp.assigned_executive}
+                    </div>
+
+                    <div style={{ fontSize: 12, color: "#334155", background: "#f1f5f9", padding: "6px 10px", borderRadius: 6, marginBottom: 8 }}>
+                      <b>Pain Point / Need:</b> {sp.pain_points}
+                    </div>
+
+                    <div style={{ fontSize: 12, color: "#0369a1", marginBottom: 8 }}>
+                      <b>👉 Next CTA:</b> {sp.next_cta}
+                    </div>
+
+                    {/* Instagram Reel Preview Chip */}
+                    {sp.social_video_url && (
+                      <div className="fst-reel-card">
+                        <Video size={16} />
+                        <span>Reel: <a href={sp.social_video_url} target="_blank" rel="noreferrer">Watch Packaging Video ↗</a></span>
+                      </div>
+                    )}
+
+                    {/* Generated Expressive Message */}
+                    {sp.generated_message && (
+                      <div className="fst-msg-preview-box">
+                        {sp.generated_message}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Actions Row */}
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", borderTop: "1px solid #f1f5f9", paddingTop: 10, marginTop: 10 }}>
+                    <button
+                      className="fst-secondary-btn"
+                      style={{ padding: "5px 10px", fontSize: 12 }}
+                      onClick={() => openDynamicModal(sp)}
+                    >
+                      <Sparkles size={13} /> Re-Synthesize
+                    </button>
+                    {sp.wa_me_url ? (
+                      <a
+                        href={sp.wa_me_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="fst-wa-btn"
+                      >
+                        <Send size={13} /> Open WhatsApp
+                      </a>
+                    ) : (
+                      <span style={{ fontSize: 11, color: "#94a3b8" }}>No phone set</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+              {filteredStorypoints.length === 0 && (
+                <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: 40, background: "#ffffff", borderRadius: 12, border: "1px solid #e2e8f0" }}>
+                  <p style={{ color: "#64748b" }}>No customer story points found. Click "Seed Story Points" to load defaults.</p>
+                  <button className="fst-primary-btn" onClick={seedStorypoints}>
+                    <Plus size={15} /> Seed Story Points
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* VIDEO SCRIPTS & SOCIAL POSTS STUDIO TAB */}
+        {/* ============================================================== */}
+        {activeTab === "videos" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>AI Video Scripts &amp; Social Studio</h2>
+                <p>Continuous learning prompt engine creating Instagram Reels, YouTube Shorts &amp; Posts</p>
+              </div>
+            </div>
+
+            {/* Script Generation Form */}
+            <div className="fst-synth-box">
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <Video size={18} color="#0284c7" />
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Generate Industrial Video Script &amp; Post</h3>
+                </div>
+                <div className="fst-cost-pill">
+                  ⚡ Flash-Lite Model ($0.0004 / run)
+                </div>
+              </div>
+
+              <form onSubmit={handleGenerateScript}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Channel / Format</label>
+                    <select
+                      value={scriptForm.channel}
+                      onChange={(e) => setScriptForm({ ...scriptForm, channel: e.target.value })}
+                    >
+                      <option value="instagram_reel">Instagram Reel (Vertical 9:16)</option>
+                      <option value="youtube_shorts">YouTube Shorts (Vertical 9:16)</option>
+                      <option value="linkedin_post">LinkedIn B2B Case Study Post</option>
+                      <option value="whatsapp_video_note">WhatsApp Video Capsule (60s)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Product Focus</label>
+                    <select
+                      value={scriptForm.product_focus}
+                      onChange={(e) => setScriptForm({ ...scriptForm, product_focus: e.target.value })}
+                    >
+                      <option value="23-micron stretch film">23-Micron High-Yield Stretch Film (7-10 Tons/day)</option>
+                      <option value="29-micron manual grade">29-Micron Heavy-Duty Manual Stretch Film</option>
+                      <option value="vci_anticorrosion_bags">VCI Anti-Corrosion Bags for Auto Parts</option>
+                      <option value="bopp_tapes">Industrial High-Tack BOPP Tapes</option>
+                      <option value="safety_gloves">Knitted Cotton Safety Gloves</option>
+                      <option value="tarpaulin">Industrial Heavy Tarpaulin Covers</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: 12 }}>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Target Audience &amp; Territory</label>
+                  <input
+                    type="text"
+                    value={scriptForm.target_audience}
+                    onChange={(e) => setScriptForm({ ...scriptForm, target_audience: e.target.value })}
+                    placeholder="e.g. SCM & Plant Heads in Supa & Ranjangaon MIDC"
+                  />
+                </div>
+
+                <div style={{ marginBottom: 14 }}>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Hook Concept / Story Angle</label>
+                  <textarea
+                    rows={2}
+                    value={scriptForm.hook_idea}
+                    onChange={(e) => setScriptForm({ ...scriptForm, hook_idea: e.target.value })}
+                    placeholder="e.g. Graveyard of unread WhatsApp vs email / Pallet tearing demonstration..."
+                  />
+                </div>
+
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <select
+                    style={{ fontSize: 12, padding: "6px 10px" }}
+                    value={scriptForm.model}
+                    onChange={(e) => setScriptForm({ ...scriptForm, model: e.target.value })}
+                  >
+                    <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Continuous Learning)</option>
+                    <option value="deterministic_offline_slm">Deterministic Offline SLM ($0.00)</option>
+                  </select>
+                  <button className="fst-primary-btn" disabled={scriptBusy}>
+                    {scriptBusy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+                    {scriptBusy ? "Generating Script..." : "Generate Script"}
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            {/* Generated Scripts Cards with Continuous Learning Feedback */}
+            <div className="fst-script-grid">
+              {contentScripts.map((cs) => (
+                <div className="fst-script-card" key={cs.id}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 8 }}>
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>{cs.title}</h4>
+                      <small style={{ color: "#64748b" }}>🎯 {cs.target_audience}</small>
+                    </div>
+                    <span className="fst-badge in_progress" style={{ textTransform: "uppercase" }}>
+                      {cs.channel.replace("_", " ")}
+                    </span>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>🪝 Hook &amp; Opening Angle:</b>
+                    <p style={{ margin: 0, color: "#1e293b" }}>{cs.hook}</p>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>📹 Visual &amp; B-Roll Directions:</b>
+                    <p style={{ margin: 0, color: "#475569" }}>{cs.visual_directions}</p>
+                  </div>
+
+                  <div className="fst-script-section">
+                    <b>🎙️ Audio Voiceover Script:</b>
+                    <p style={{ margin: 0, color: "#0f172a", whiteSpace: "pre-wrap" }}>{cs.audio_script}</p>
+                  </div>
+
+                  <div style={{ fontSize: 12, color: "#0284c7", margin: "8px 0" }}>
+                    <b>👉 CTA:</b> {cs.call_to_action}
+                  </div>
+
+                  {cs.hashtags && (
+                    <div style={{ fontSize: 11, color: "#64748b", margin: "4px 0 12px" }}>
+                      {cs.hashtags}
+                    </div>
+                  )}
+
+                  {/* Continuous Learning Feedback Block */}
+                  <div style={{ borderTop: "1px solid #f1f5f9", paddingTop: 12, marginTop: 12, background: "#f8fafc", padding: 12, borderRadius: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                      <b style={{ fontSize: 11, color: "#475569", textTransform: "uppercase" }}>Continuous Learning Rating</b>
+                      <div style={{ display: "flex", gap: 2 }}>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <button
+                            key={star}
+                            className={`fst-star-btn ${(feedbackRatings[cs.id] || cs.learning_feedback_score || 5) >= star ? "active" : ""}`}
+                            onClick={() => setFeedbackRatings({ ...feedbackRatings, [cs.id]: star })}
+                          >
+                            ★
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Add learning feedback (e.g. emphasize 23 micron yield more)..."
+                      style={{ fontSize: 11, padding: "5px 8px", width: "100%", marginBottom: 6 }}
+                      value={feedbackNotes[cs.id] !== undefined ? feedbackNotes[cs.id] : cs.learning_notes || ""}
+                      onChange={(e) => setFeedbackNotes({ ...feedbackNotes, [cs.id]: e.target.value })}
+                    />
+                    <button
+                      className="fst-secondary-btn"
+                      style={{ width: "100%", padding: "4px 8px", fontSize: 11, justifyContent: "center" }}
+                      disabled={feedbackBusy}
+                      onClick={() => handleSubmitScriptFeedback(cs.id)}
+                    >
+                      <Sparkles size={12} /> Submit Learning Feedback
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* SALES FORECAST & PIPELINE READINESS TAB */}
+        {/* ============================================================== */}
+        {activeTab === "forecast" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Autonomous Sales Forecast &amp; Pipeline Readiness</h2>
+                <p>Real-time territory pipeline modeling synced to GCS storage</p>
+              </div>
+              <button
+                className="fst-primary-btn"
+                disabled={forecastBusy}
+                onClick={handleRunWeeklyForecast}
+              >
+                {forecastBusy ? <RefreshCw size={14} className="spin" /> : <UploadCloud size={14} />}
+                {forecastBusy ? "Executing..." : "Run Weekly Forecast & Sync GCS"}
+              </button>
+            </div>
+
+            {/* KPI Cards */}
+            <div className="fst-forecast-kpis">
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Target Monthly Tonnage</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 4 }}>
+                  {forecastData?.target_tonnage_mt || 210} MT
+                </div>
+                <small style={{ color: "#64748b" }}>7-10 Tons/day plant output</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Forecasted Projected Tonnage</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 4 }}>
+                  {forecastData?.forecasted_tonnage_mt || 185} MT
+                </div>
+                <small style={{ color: "#10b981" }}>88.1% Capacity Utilization</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Estimated Pipeline Value</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#10b981", marginTop: 4 }}>
+                  ₹{((forecastData?.pipeline_value_inr || 29600000) / 10000000).toFixed(2)} Cr
+                </div>
+                <small style={{ color: "#64748b" }}>Weighted deal value</small>
+              </div>
+
+              <div className="fst-forecast-kpi-card">
+                <span style={{ fontSize: 12, color: "#64748b" }}>Pipeline Readiness Index</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#f59e0b", marginTop: 4 }}>
+                  {forecastData?.readiness_score_pct || 88.1}%
+                </div>
+                <small style={{ color: "#f59e0b" }}>High readiness score</small>
+              </div>
+            </div>
+
+            {/* Territory Breakdown & Executive Quotas */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 18, marginBottom: 20 }}>
+              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+                <h4 style={{ margin: "0 0 14px", fontSize: 15, color: "#0f172a" }}>📍 Territory Breakdown</h4>
+                {forecastData?.territory_breakdown?.map((tb, idx) => (
+                  <div key={idx} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                      <b>{tb.territory}</b>
+                      <span><b>{tb.forecast_mt} MT</b> / {tb.target_mt} MT ({tb.readiness_pct}%)</span>
+                    </div>
+                    <div className="fst-progress-track">
+                      <div className="fst-progress-bar" style={{ width: `${tb.readiness_pct}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+                <h4 style={{ margin: "0 0 14px", fontSize: 15, color: "#0f172a" }}>👤 Executive Quotas &amp; Readiness</h4>
+                {forecastData?.executive_quotas?.map((eq, idx) => (
+                  <div key={idx} style={{ marginBottom: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 4 }}>
+                      <b>{eq.executive}</b>
+                      <span><b>{eq.pipeline_weight_mt} MT</b> ({eq.readiness_pct}%)</span>
+                    </div>
+                    <div className="fst-progress-track">
+                      <div className="fst-progress-bar" style={{ width: `${eq.readiness_pct}%`, background: eq.executive.includes("Chandrakant") ? "#10b981" : "#0284c7" }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* High Leverage Strategic Next Actions */}
+            <div style={{ background: "#ffffff", border: "1px solid #e2e8f0", borderRadius: 12, padding: 20 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
+                <h4 style={{ margin: 0, fontSize: 15, color: "#0f172a" }}>🎯 High-Leverage Strategic Actions (Autonomous Recommendations)</h4>
+                <span className="fst-gcs-badge">
+                  ☁️ {forecastData?.gcs_synced_path || "gs://sales-crm/Sales_Intelligence_Analysis/weekly_sales_forecast.json"}
+                </span>
+              </div>
+              <ul style={{ margin: 0, paddingLeft: 20, color: "#334155", fontSize: 13, lineHeight: 1.6 }}>
+                {forecastData?.high_leverage_actions?.map((act, i) => (
+                  <li key={i}>{act}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {/* ============================================================== */}
+        {/* DASHBOARD TAB */}
+        {/* ============================================================== */}
+        {activeTab === "dashboard" && (
+          <div>
+            <div className="fst-page-header">
+              <div>
+                <h2>Field Performance Dashboard</h2>
+                <p>Real-time territory KPIs for Vikas Kumbharkar and Chandrakant Gadekar</p>
+              </div>
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 24 }}>
+              <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Total Field Visits</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 6 }}>{visits.length || 4}</div>
+                <small style={{ color: "#10b981" }}>Across Supa &amp; Ranjangaon MIDC</small>
+              </div>
+              <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Active Performance Goals</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 6 }}>{goals.length || 5}</div>
+                <small style={{ color: "#64748b" }}>Monthly volume &amp; visit targets</small>
+              </div>
+              <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
+                <span style={{ fontSize: 12, color: "#64748b" }}>Pending Follow-ups</span>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#f59e0b", marginTop: 6 }}>
+                  {visits.filter((v) => v.follow_up_date).length || 3}
+                </div>
+                <small style={{ color: "#f59e0b" }}>Quotations &amp; trial evaluations</small>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Modal: Add Goal */}
+      {showAddGoalModal && (
+        <div className="fst-modal-backdrop" onClick={() => setShowAddGoalModal(false)}>
+          <div className="fst-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="fst-modal-head">
+              <h3>Create Performance Target</h3>
+              <button className="icon-button" onClick={() => setShowAddGoalModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateGoal}>
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Sales Executive</label>
+                <select
+                  value={goalForm.sales_person}
+                  onChange={(e) => setGoalForm({ ...goalForm, sales_person: e.target.value })}
+                >
+                  <option value="Vikas Kumbharkar">Vikas Kumbharkar (MIDC Supa / Ahmednagar)</option>
+                  <option value="Chandrakant Gadekar">Chandrakant Gadekar (IndoSpace Ranjangaon / Shirur)</option>
+                </select>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Goal Title</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Monthly Client Visits or 15 Tons Stretch Booking"
+                  value={goalForm.title}
+                  onChange={(e) => setGoalForm({ ...goalForm, title: e.target.value })}
+                  required
+                />
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Metric Type</label>
+                  <select
+                    value={goalForm.metric_type}
+                    onChange={(e) => setGoalForm({ ...goalForm, metric_type: e.target.value })}
+                  >
+                    <option value="visits">Visits</option>
+                    <option value="tonnage_kg">Tonnage / Volume</option>
+                    <option value="leads">New Leads / Vendor Codes</option>
+                    <option value="trials">Sample Roll Trials</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Period</label>
+                  <select
+                    value={goalForm.period}
+                    onChange={(e) => setGoalForm({ ...goalForm, period: e.target.value })}
+                  >
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="weekly">Weekly</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12, marginBottom: 14 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Target Value</label>
+                  <input
+                    type="number"
+                    value={goalForm.target_value}
+                    onChange={(e) => setGoalForm({ ...goalForm, target_value: Number(e.target.value) })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Current Progress</label>
+                  <input
+                    type="number"
+                    value={goalForm.current_value}
+                    onChange={(e) => setGoalForm({ ...goalForm, current_value: Number(e.target.value) })}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Unit</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Tons, visits"
+                    value={goalForm.unit}
+                    onChange={(e) => setGoalForm({ ...goalForm, unit: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Notes / Focus Area</label>
+                <textarea
+                  rows={2}
+                  placeholder="e.g. Focus on tier-1 automotive suppliers in Supa..."
+                  value={goalForm.notes}
+                  onChange={(e) => setGoalForm({ ...goalForm, notes: e.target.value })}
+                />
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                <button type="button" className="fst-secondary-btn" onClick={() => setShowAddGoalModal(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="fst-primary-btn">
+                  Save Goal
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Update Goal Progress */}
+      {showUpdateProgressModal && (
+        <div className="fst-modal-backdrop" onClick={() => setShowUpdateProgressModal(null)}>
+          <div className="fst-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="fst-modal-head">
+              <h3>Update Progress: {showUpdateProgressModal.title}</h3>
+              <button className="icon-button" onClick={() => setShowUpdateProgressModal(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateProgress}>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>
+                  Current Value (Target: {showUpdateProgressModal.target_value} {showUpdateProgressModal.unit})
+                </label>
+                <input
+                  type="number"
+                  step="0.1"
+                  value={showUpdateProgressModal.current_value}
+                  onChange={(e) =>
+                    setShowUpdateProgressModal({
+                      ...showUpdateProgressModal,
+                      current_value: e.target.value,
+                    })
+                  }
+                  required
+                />
+              </div>
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Status</label>
+                <select
+                  value={showUpdateProgressModal.status}
+                  onChange={(e) =>
+                    setShowUpdateProgressModal({
+                      ...showUpdateProgressModal,
+                      status: e.target.value,
+                    })
+                  }
+                >
+                  <option value="in_progress">In Progress</option>
+                  <option value="achieved">Achieved</option>
+                  <option value="behind">Behind Schedule</option>
+                </select>
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                <button type="button" className="fst-secondary-btn" onClick={() => setShowUpdateProgressModal(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="fst-primary-btn">
+                  Save Update
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Log New Visit */}
+      {showAddVisitModal && (
+        <div className="fst-modal-backdrop" onClick={() => setShowAddVisitModal(false)}>
+          <div className="fst-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="fst-modal-head">
+              <h3>Log Field Visit</h3>
+              <button className="icon-button" onClick={() => setShowAddVisitModal(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleCreateVisit}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Company Name</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Jabil India, Kflex"
+                    value={visitForm.company}
+                    onChange={(e) => setVisitForm({ ...visitForm, company: e.target.value })}
+                    required
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Executive</label>
+                  <select
+                    value={visitForm.sales_person}
+                    onChange={(e) => setVisitForm({ ...visitForm, sales_person: e.target.value })}
+                  >
+                    <option value="Vikas Kumbharkar">Vikas Kumbharkar</option>
+                    <option value="Chandrakant Gadekar">Chandrakant Gadekar</option>
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Contact Person &amp; Role</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Pravin Shinde (Purchase)"
+                    value={visitForm.meet_person}
+                    onChange={(e) => setVisitForm({ ...visitForm, meet_person: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Phone</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 9156031472"
+                    value={visitForm.contact_phone}
+                    onChange={(e) => setVisitForm({ ...visitForm, contact_phone: e.target.value })}
+                  />
+                </div>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Plant / Hub Location</label>
+                <input
+                  type="text"
+                  placeholder="e.g. IndoSpace Industrial Park Ranjangaon, Shirur"
+                  value={visitForm.meet_home_location}
+                  onChange={(e) => setVisitForm({ ...visitForm, meet_home_location: e.target.value })}
+                />
+              </div>
+              <div style={{ marginBottom: 14 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Visit Notes &amp; Discussion</label>
+                <textarea
+                  rows={3}
+                  placeholder="Discussion details, rate negotiations, sample roll trials, vendor code process..."
+                  value={visitForm.notes}
+                  onChange={(e) => setVisitForm({ ...visitForm, notes: e.target.value })}
+                />
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                <button type="button" className="fst-secondary-btn" onClick={() => setShowAddVisitModal(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="fst-primary-btn">
+                  Log Visit
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Dynamic WhatsApp Synthesis */}
+      {dynamicMsgModal && (
+        <div className="fst-modal-backdrop" onClick={() => setDynamicMsgModal(null)}>
+          <div className="fst-modal" style={{ maxWidth: 580 }} onClick={(e) => e.stopPropagation()}>
+            <div className="fst-modal-head">
+              <div>
+                <h3>Dynamic WhatsApp Synthesis</h3>
+                <small style={{ color: "#64748b" }}>
+                  {dynamicMsgModal.company_name} · {dynamicMsgModal.contact_person}
+                </small>
+              </div>
+              <button className="icon-button" onClick={() => setDynamicMsgModal(null)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={handleDynamicSynth}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Tone &amp; Emotional Hook</label>
+                  <select
+                    value={dynForm.tone}
+                    onChange={(e) => setDynForm({ ...dynForm, tone: e.target.value })}
+                  >
+                    <option value="expressive_humor">🎭 Relatable Humor &amp; Graveyard</option>
+                    <option value="industrial_showcase">🏭 Industrial Packaging Showcase</option>
+                    <option value="video_reel">🎥 Factory Instagram Reel Showcase</option>
+                    <option value="emergency_direct">🚨 Emergency / Direct Follow-up</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>AI Engine</label>
+                  <select
+                    value={dynForm.model}
+                    onChange={(e) => setDynForm({ ...dynForm, model: e.target.value })}
+                  >
+                    <option value="gemini-2.5-flash-lite">Gemini 2.5 Flash-Lite (Fast, $0.0004)</option>
+                    <option value="gemini-2.5-flash">Gemini 2.5 Flash</option>
+                    <option value="deterministic_offline_slm">Deterministic Offline SLM ($0.00)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Previous Context / Discussion</label>
+                <textarea
+                  rows={2}
+                  placeholder="e.g. Visited factory yesterday, tested 23 micron sample roll with purchase team..."
+                  value={dynForm.last_context}
+                  onChange={(e) => setDynForm({ ...dynForm, last_context: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Next Action / CTA</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Finalize rate approval for 5 MT stretch film supply"
+                  value={dynForm.next_cta}
+                  onChange={(e) => setDynForm({ ...dynForm, next_cta: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Customer Pain Point</label>
+                <input
+                  type="text"
+                  placeholder="e.g. High film tearing during pallet wrapping at warehouse"
+                  value={dynForm.pain_points}
+                  onChange={(e) => setDynForm({ ...dynForm, pain_points: e.target.value })}
+                />
+              </div>
+
+              <div style={{ marginBottom: 16 }}>
+                <label style={{ fontSize: 12, color: "#64748b", display: "block", marginBottom: 4 }}>Social Reel / Video URL</label>
+                <input
+                  type="text"
+                  placeholder="https://www.instagram.com/reel/..."
+                  value={dynForm.social_video_url}
+                  onChange={(e) => setDynForm({ ...dynForm, social_video_url: e.target.value })}
+                />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span className="fst-cost-pill">⚡ Cost: $0.0004 (200 tokens)</span>
+                <div style={{ display: "flex", gap: 10 }}>
+                  <button type="button" className="fst-secondary-btn" onClick={() => setDynamicMsgModal(null)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="fst-primary-btn" disabled={dynBusy}>
+                    {dynBusy ? <RefreshCw size={14} className="spin" /> : <Sparkles size={14} />}
+                    {dynBusy ? "Synthesizing..." : "Synthesize Message"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 

@@ -1,0 +1,65 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "CompanyIntelligenceResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "data": [
+    {
+      "company_id": "EXT-CO-0001",
+      "company_name": "Sandesh Neve Premier Enterprises",
+      "industry": "Busy now",
+      "website_url": null,
+      "address": null,
+      "phone": "+91-******1073",
+      "email": null,
+      "maps_url": "https://www.google.com/maps/search/?api=1&query=Sandesh+Neve+Premier+Enterprises",
+      "maps_url_basis": "company-name search; coordinates not stored, not invented",
+      "interested_products": [],
+      "last_interaction_at": null,
+      "sales_owner": null,
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 2
+      }
+    },
+    {
+      "company_id": "EXT-CO-0002",
+      "company_name": "vertex filems",
+      "industry": null,
+      "website_url": "Details sent",
+      "address": null,
+      "phone": "+91-******1516",
+      "email": null,
+      "maps_url": "https://www.google.com/maps/search/?api=1&query=vertex+filems",
+      "maps_url_basis": "company-name search; coordinates not stored, not invented",
+      "interested_products": [],
+      "last_interaction_at": null,
+      "sales_owner": null,
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 3
+      }
+    },
+    {
+      "company_id": "EXT-CO-0003",
+      "company_name": "DCG TECH LTD",
+      "industry": "Corporate office",
+      "website_url": "https://www.ecommercepackaging.in/",
+      "address": "No. 107, 1st Floor, Suncity Trade Tower, 107, Old Delhi Gurgaon Rd, Sector 21, Gurugram, Haryana 122016",
+      "phone": "+91-******1652",
+      "email": null,
+      "maps_url": "https://www.google.com/maps/search/?api=1&query=DCG+TECH+LTD",
+      "maps_url_basis": "company-name search; coordinates not stored, not invented",
+      "interested_products": [],
+      "last_interaction_at": null,
+      "sales_owner": null,
+      "source": {
+        "file": "RECENT_marketing_list_kalika.xlsx",
+        "sheet": "main list ",
+        "row": 4
+      }
+    }
+  ]
+}

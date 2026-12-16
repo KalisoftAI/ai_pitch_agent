@@ -51,15 +51,15 @@ def google_login(
     if user is None:
         # Auto-provisioning is only reachable for allowlisted emails: the
         # allowlist check in verify_google_id_token has already rejected every
-        # other account. Admin rights come only from explicit RBAC config
-        # (ADMIN_EMAILS / users.role), never from the email alone here.
+        # other account. Admin rights come from explicit RBAC config
+        # (ADMIN_EMAILS / users.role).
         user = User(
             google_sub=claims.get("sub", email_address),
             email=email_address,
             name=claims.get("name", ""),
             picture=claims.get("picture", ""),
             domain=_domain_of(email_address),
-            role="sales",
+            role="admin" if email_address in settings.admin_emails else "sales",
         )
         db.add(user)
     else:
@@ -78,6 +78,8 @@ def google_login(
             raise HTTPException(status_code=403, detail="Account disabled")
         user.name = claims.get("name", "") or user.name
         user.picture = claims.get("picture", "") or user.picture
+        if email_address in settings.admin_emails:
+            user.role = "admin"
         # Link a dev/local placeholder subject to the real Google subject,
         # preserving the existing user id and all related data.
         sub = claims.get("sub", "")
@@ -205,18 +207,19 @@ def set_user_password(
     try:
         email = payload.get("email")
         password = payload.get("password")
-        
+
         if not email or not password:
             raise HTTPException(status_code=400, detail="email and password are required")
-        
+
         user = db.query(User).filter(User.email == email).first()
         if not user:
             raise HTTPException(status_code=404, detail=f"User not found: {email}")
-        
+
         from ..security import hash_password
+
         user.password_hash = hash_password(password)
         db.commit()
-        
+
         return {"ok": True, "email": email, "message": "Password updated", "user_id": user.id}
     except HTTPException:
         raise
@@ -260,10 +263,12 @@ def seed_initial_users(
         # Security check: only allow if database is empty or has only the demo user
         existing_users = db.query(User).count()
         if existing_users > 1:
-            raise HTTPException(status_code=400, detail="Database already has users. Seed already run.")
-        
+            raise HTTPException(
+                status_code=400, detail="Database already has users. Seed already run."
+            )
+
         from .security import hash_password
-        
+
         created_users = []
         for username, display, pwd, role in (
             ("kalika", "Kalika Admin", "kalika123", "admin"),
@@ -287,9 +292,9 @@ def seed_initial_users(
                 kuser.password_hash = hash_password(pwd)
                 kuser.role = role
                 created_users.append(f"{username} (updated)")
-        
+
         db.commit()
-        
+
         log_event(
             db,
             action="auth.seed_users",
@@ -300,7 +305,7 @@ def seed_initial_users(
             detail={"created_users": created_users},
         )
         db.commit()
-        
+
         return {"ok": True, "users_created": created_users}
     except HTTPException:
         raise

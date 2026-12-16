@@ -1,0 +1,28 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "EngagementAnalyticsResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "metrics": {
+    "selected": 787,
+    "eligible": 0,
+    "excluded": 787,
+    "submitted": 0,
+    "sent": 0,
+    "delivered": 0,
+    "read": 0,
+    "failed": 0,
+    "responded": 0,
+    "interested": 0,
+    "converted": 0
+  },
+  "definitions": {
+    "submitted": "accepted by provider API",
+    "sent": "provider-confirmed sent",
+    "delivered": "delivered to recipient",
+    "read": "read receipt, if available",
+    "failed": "provider failure",
+    "converted": "resulting opportunity/order linked in existing pipeline"
+  },
+  "rule": "Never report submitted as delivered or delivered as read."
+}

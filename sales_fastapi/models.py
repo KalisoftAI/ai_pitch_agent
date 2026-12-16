@@ -140,6 +140,61 @@ class GoogleMailbox(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
+class GmailSyncState(Base):
+    """Incremental Gmail history checkpoint per connected mailbox."""
+
+    __tablename__ = "gmail_sync_states"
+    __table_args__ = (UniqueConstraint("mailbox_id", name="uq_gmail_sync_mailbox"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    mailbox_id: Mapped[int] = mapped_column(Integer, index=True)
+    history_id: Mapped[str] = mapped_column(String(64), default="")
+    message_ids: Mapped[list] = mapped_column(JSON, default=list)
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_status: Mapped[str] = mapped_column(String(32), default="")
+    last_error: Mapped[str] = mapped_column(String(512), default="")
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class GmailMessage(Base):
+    """Normalized Gmail message for second-level conversation/attachment drilldown."""
+
+    __tablename__ = "gmail_messages"
+    __table_args__ = (
+        UniqueConstraint("mailbox_id", "message_id", name="uq_gmail_mailbox_message"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    mailbox_id: Mapped[int] = mapped_column(Integer, index=True)
+    message_id: Mapped[str] = mapped_column(String(128), index=True)
+    thread_id: Mapped[str] = mapped_column(String(128), index=True, default="")
+    rfc822_message_id: Mapped[str] = mapped_column(String(320), default="")
+    subject: Mapped[str] = mapped_column(String(512), default="", index=True)
+    sender: Mapped[str] = mapped_column(String(320), default="")
+    sender_email: Mapped[str] = mapped_column(String(320), default="", index=True)
+    recipients: Mapped[str] = mapped_column(Text, default="")
+    date: Mapped[str] = mapped_column(String(128), default="")
+    internal_date: Mapped[str] = mapped_column(String(64), default="")
+    intent: Mapped[str] = mapped_column(String(64), default="", index=True)
+    client: Mapped[str] = mapped_column(String(255), default="", index=True)
+    context: Mapped[str] = mapped_column(Text, default="")
+    snippet: Mapped[str] = mapped_column(Text, default="")
+    body: Mapped[str] = mapped_column(Text, default="")
+    labels: Mapped[list] = mapped_column(JSON, default=list)
+    attachments: Mapped[list] = mapped_column(JSON, default=list)
+    gcs_processed_path: Mapped[str] = mapped_column(String(512), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
 class LinkedInProfile(Base):
     __tablename__ = "linkedin_profiles"
 
@@ -582,6 +637,10 @@ class ProductRate(Base):
     status: Mapped[str] = mapped_column(String(16), index=True, default="pending")
     submitted_by: Mapped[str] = mapped_column(String(255), default="")
     approved_by: Mapped[str] = mapped_column(String(255), default="")
+    source: Mapped[str] = mapped_column(String(32), default="manual", index=True)
+    source_key: Mapped[str] = mapped_column(String(255), default="", index=True)
+    gcs_path: Mapped[str] = mapped_column(String(512), default="")
+    gcs_updated: Mapped[str] = mapped_column(String(64), default="")
     notes: Mapped[str] = mapped_column(Text, default="")
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -618,6 +677,30 @@ class CompanyVisit(Base):
     follow_up_date: Mapped[str] = mapped_column(String(10), default="")
     status: Mapped[str] = mapped_column(String(32), index=True, default="completed")
     media: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class SalesGoal(Base):
+    """A performance goal / target for field sales executives."""
+
+    __tablename__ = "sales_goals"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    sales_person: Mapped[str] = mapped_column(String(255), index=True, default="")
+    title: Mapped[str] = mapped_column(String(255), default="")
+    metric_type: Mapped[str] = mapped_column(String(64), index=True, default="visits")
+    target_value: Mapped[float] = mapped_column(Float, default=0.0)
+    current_value: Mapped[float] = mapped_column(Float, default=0.0)
+    unit: Mapped[str] = mapped_column(String(32), default="visits")
+    period: Mapped[str] = mapped_column(String(32), default="monthly")
+    start_date: Mapped[str] = mapped_column(String(10), default="")
+    end_date: Mapped[str] = mapped_column(String(10), default="")
+    status: Mapped[str] = mapped_column(String(32), default="in_progress")
+    notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now(), onupdate=func.now()
@@ -908,6 +991,88 @@ class StudioRefinement(Base):
     source_mode: Mapped[str] = mapped_column(String(32), default="deterministic_fallback")
     gcs_uri: Mapped[str] = mapped_column(String(512), default="")
     created_by: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
+class CustomerStoryPoint(Base):
+    """Customer story point & emotional engagement state with GCS sync."""
+
+    __tablename__ = "customer_storypoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    company_name: Mapped[str] = mapped_column(String(255), index=True)
+    contact_person: Mapped[str] = mapped_column(String(255), default="")
+    phone: Mapped[str] = mapped_column(String(64), default="", index=True)
+    email: Mapped[str] = mapped_column(String(255), default="")
+    location: Mapped[str] = mapped_column(String(255), default="")
+    assigned_executive: Mapped[str] = mapped_column(String(128), default="Chandrakant Gadekar")
+    current_stage: Mapped[str] = mapped_column(String(64), default="lead", index=True)
+    sentiment: Mapped[str] = mapped_column(String(32), default="positive")
+    pain_points: Mapped[str] = mapped_column(Text, default="")
+    last_context: Mapped[str] = mapped_column(Text, default="")
+    next_cta: Mapped[str] = mapped_column(Text, default="")
+    emotional_hook: Mapped[str] = mapped_column(String(255), default="")
+    recommended_tone: Mapped[str] = mapped_column(String(64), default="expressive_humor")
+    generated_message: Mapped[str] = mapped_column(Text, default="")
+    social_video_url: Mapped[str] = mapped_column(
+        String(1024),
+        default="https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
+    )
+    gcs_sync_path: Mapped[str] = mapped_column(
+        String(512),
+        default="kalika_enterprises/Contacts/Sales-new/customer_storypoints.json",
+    )
+    status: Mapped[str] = mapped_column(String(32), default="ready", index=True)
+    last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class MarketingContentScript(Base):
+    """AI-generated short video scripts & social posts with continuous learning feedback."""
+
+    __tablename__ = "marketing_content_scripts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    title: Mapped[str] = mapped_column(String(255), index=True)
+    channel: Mapped[str] = mapped_column(String(64), default="instagram_reel", index=True)
+    product_focus: Mapped[str] = mapped_column(String(128), default="stretch_film", index=True)
+    target_audience: Mapped[str] = mapped_column(String(255), default="Industrial Plant & Purchase Managers")
+    hook: Mapped[str] = mapped_column(Text, default="")
+    visual_directions: Mapped[str] = mapped_column(Text, default="")
+    audio_script: Mapped[str] = mapped_column(Text, default="")
+    call_to_action: Mapped[str] = mapped_column(Text, default="")
+    hashtags: Mapped[str] = mapped_column(String(512), default="")
+    model_used: Mapped[str] = mapped_column(String(64), default="gemini-2.5-flash-lite")
+    learning_feedback_score: Mapped[int] = mapped_column(Integer, default=5)
+    learning_notes: Mapped[str] = mapped_column(Text, default="")
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+
+
+class SalesForecastRecord(Base):
+    """Weekly/monthly sales forecast and autonomous pipeline readiness snapshot."""
+
+    __tablename__ = "sales_forecast_records"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True, default=0)
+    forecast_period: Mapped[str] = mapped_column(String(64), index=True)
+    target_tonnage_mt: Mapped[float] = mapped_column(Float, default=210.0)
+    forecasted_tonnage_mt: Mapped[float] = mapped_column(Float, default=185.0)
+    pipeline_value_inr: Mapped[float] = mapped_column(Float, default=29600000.0)
+    territory_breakdown: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    executive_quotas: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    stage_conversion_rates: Mapped[dict | None] = mapped_column(JSON, default=dict)
+    readiness_score_pct: Mapped[float] = mapped_column(Float, default=88.0)
+    high_leverage_actions: Mapped[list | None] = mapped_column(JSON, default=list)
+    gcs_synced_path: Mapped[str] = mapped_column(
+        String(512),
+        default="sales-crm/Sales_Intelligence_Analysis/weekly_sales_forecast.json",
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
 
 

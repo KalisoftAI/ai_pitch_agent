@@ -1,0 +1,42 @@
+{
+  "schema": "kalisoftai/sales-metadata/customer-engagement-desk/response/v1",
+  "model": "TemplateStudioResponse",
+  "version": "1.0.0",
+  "generated_at": "2026-12-02",
+  "data": {
+    "preserved_templates": [
+      {
+        "template_id": "TPL-PRODUCT-RANGE",
+        "name": "Product Range - Multi-product Showcase",
+        "channel": "email_or_whatsapp_text",
+        "status": "preserve_existing_id"
+      },
+      {
+        "template_id": "TPL-STRETCH-FILM",
+        "name": "Stretch Film - Product Introduction",
+        "channel": "email_or_whatsapp_text",
+        "status": "preserve_existing_id"
+      }
+    ],
+    "instagram_library": [
+      {
+        "id": "IG-001",
+        "title": "Instagram Reel 01",
+        "url": "https://www.instagram.com/reel/DgRjgacgZMS/?utm_source=ig_web_copy_link&lqvp=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
+      },
+      {
+        "id": "IG-002",
+        "title": "Instagram Reel 02",
+        "url": "https://www.instagram.com/reel/DgXxq5ygh_8/?utm_source=ig_web_copy_link&dmpr=MzRlODBiNWFlZA==&avpt=MzRlODBiNWFlZA=="
+      }
+    ],
+    "variables": [
+      "contact_name",
+      "company_name",
+      "product_name",
+      "instagram_reel_url",
+      "website_url"
+    ],
+    "guard": "HTML is email-only; WhatsApp bodies must be plain text."
+  }
+}

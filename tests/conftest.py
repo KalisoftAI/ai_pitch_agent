@@ -13,14 +13,16 @@ os.environ["AUTH_DEV_MODE"] = "true"
 os.environ["GOOGLE_CLIENT_ID"] = ""
 os.environ["ENV"] = "test"
 # The dev-login fixture user acts as the admin during tests.
-os.environ["ADMIN_EMAILS"] = "tester@kalisoftai.com,ai.solutions@kalisoftai.in"
+os.environ["ADMIN_EMAILS"] = (
+    "tester@kalisoftai.com,ai.solutions@kalisoftiai.in,ai.solutions@kalisoftai.in"
+)
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
-from sales_fastapi.database import Base, engine, init_db  # noqa: E402
+from sales_fastapi.database import Base, SessionLocal, engine, init_db  # noqa: E402
 from sales_fastapi.main import app  # noqa: E402
 
 
@@ -36,6 +38,15 @@ def _clean_tables():
     yield
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+
+
+@pytest.fixture()
+def db_session():
+    session = SessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()
 
 
 @pytest.fixture()

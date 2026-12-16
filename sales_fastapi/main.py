@@ -14,9 +14,11 @@ from .routers import (
     ai_router,
     approvals_router,
     auth_router,
+    business_kpi_router,
     campaigns_router,
     catalog_router,
     contacts_router,
+    customer_engagement_router,
     dashboard_router,
     email_router,
     erp_router,
@@ -40,6 +42,7 @@ from .routers import (
     sales_router,
     scheduler_router,
     social_router,
+    storypoints_router,
     studio_router,
     sync_router,
     system_router,
@@ -90,12 +93,15 @@ api_prefix = "/api"
 app.include_router(system_router, prefix=api_prefix)
 app.include_router(ai_router, prefix=api_prefix)
 app.include_router(auth_router, prefix=api_prefix)
+app.include_router(business_kpi_router, prefix=api_prefix)
 app.include_router(contacts_router, prefix=api_prefix)
+app.include_router(customer_engagement_router, prefix=api_prefix)
 app.include_router(email_router, prefix=api_prefix)
 app.include_router(erp_router, prefix=api_prefix)
 app.include_router(sales_router, prefix=api_prefix)
 app.include_router(catalog_router, prefix=api_prefix)
 app.include_router(social_router, prefix=api_prefix)
+app.include_router(storypoints_router, prefix=api_prefix)
 app.include_router(governance_router, prefix=api_prefix)
 app.include_router(llm_router, prefix=api_prefix)
 app.include_router(marketing_companies_router, prefix=api_prefix)

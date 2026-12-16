@@ -51,6 +51,35 @@ class Settings(BaseSettings):
         default=90, alias="MAIL_RETENTION_ATTACHMENTS_DAYS"
     )
     MAIL_RETENTION_LOGS_DAYS: int = Field(default=365, alias="MAIL_RETENTION_LOGS_DAYS")
+    # --- Gmail incremental history sync (kalikaenterprises@gmail.com drilldown) ---
+    GMAIL_SYNC_TARGET_EMAIL: str = Field(
+        default="kalikaenterprises@gmail.com", alias="GMAIL_SYNC_TARGET_EMAIL"
+    )
+    GMAIL_SYNC_LOOKBACK_DAYS: int = Field(default=7, alias="GMAIL_SYNC_LOOKBACK_DAYS")
+    GMAIL_SYNC_BATCH: int = Field(default=25, alias="GMAIL_SYNC_BATCH")
+    GMAIL_ATTACHMENT_MAX_BYTES: int = Field(default=25_000_000, alias="GMAIL_ATTACHMENT_MAX_BYTES")
+    # --- Cheap GCS media inventory (metadata only; signed URLs on demand) ---
+    GCS_MEDIA_INVENTORY_LIMIT: int = Field(default=500, alias="GCS_MEDIA_INVENTORY_LIMIT")
+    # --- GCS-backed UI assets (non-breaking dashboard enhancement) ---
+    UI_ASSETS_ENABLED: bool = Field(default=True, alias="UI_ASSETS_ENABLED")
+    UI_ASSETS_PROMPT_TAG: str = Field(default="ui-assets-from-gcs-v2", alias="UI_ASSETS_PROMPT_TAG")
+    UI_ASSETS_PROMPT_TEXT: str = Field(
+        default=(
+            "Use only UI assets under gs://sales-crm/assets/UI and the vendored update kit. Inspect the "
+            "daily-rate JSON, dashboard JSON, palette, docs and HTML references before editing UI. Keep "
+            "the existing React layout and mobile behavior intact, gate with ui_assets_enabled, show "
+            "ui_assets_prompt_tag, label sample values as samples, and flag the BOPP unit discrepancy. "
+            "Never hardcode public GCS URLs, replace the ai-film-studio renderer template, or remove "
+            "existing dashboard sections."
+        ),
+        alias="UI_ASSETS_PROMPT_TEXT",
+    )
+    UI_ASSETS_KIT_PATH: str = Field(
+        default="sales-crm/assets/UI/update-kit", alias="UI_ASSETS_KIT_PATH"
+    )
+    UI_ASSETS_GCS_BUCKET: str = Field(default="sales-crm", alias="UI_ASSETS_GCS_BUCKET")
+    UI_ASSETS_GCS_PREFIX: str = Field(default="assets/UI/", alias="UI_ASSETS_GCS_PREFIX")
+    UI_ASSETS_JSON_MAX_BYTES: int = Field(default=1_000_000, alias="UI_ASSETS_JSON_MAX_BYTES")
     KNOWLEDGE_GRAPH_GCS_PREFIX: str = Field(
         default="sales-app/knowledge_graph/", alias="KNOWLEDGE_GRAPH_GCS_PREFIX"
     )
@@ -82,7 +111,7 @@ class Settings(BaseSettings):
     # Strict sign-in allowlist. When set, ONLY these emails may sign in with
     # Google (domain check is skipped). Comma-separated.
     GOOGLE_ALLOWED_EMAILS: str = Field(
-        default="ai.solutions@kalisoftai.in,kalikaenterprises@gmail.com",
+        default="ai.solutions@kalisoftiai.in,ai.solutions@kalisoftai.in,kalikaenterprises@gmail.com",
         alias="GOOGLE_ALLOWED_EMAILS",
     )
     # Authorized redirect URI for the Google sign-in flow (GIS). The Gmail
@@ -132,8 +161,25 @@ class Settings(BaseSettings):
     # --- WhatsApp ---
     WHATSAPP_API_KEY: str = Field(default="", alias="WHATSAPP_API_KEY")
     WHATSAPP_PHONE_NUMBER_ID: str = Field(default="", alias="WHATSAPP_PHONE_NUMBER_ID")
+    WHATSAPP_TRANSPORT: str = Field(default="auto", alias="WHATSAPP_TRANSPORT")
+    WHATSAPP_DAILY_CAP: int = Field(default=49, alias="WHATSAPP_DAILY_CAP")
+    WHATSAPP_MIN_DELAY_SEC: float = Field(default=8.0, alias="WHATSAPP_MIN_DELAY_SEC")
+    WHATSAPP_MAX_DELAY_SEC: float = Field(default=20.0, alias="WHATSAPP_MAX_DELAY_SEC")
+    WHATSAPP_GCS_CONTACTS_PATH: str = Field(
+        default="Contacts-metadata/marketing_list_kalika-12-6.xlsx",
+        alias="WHATSAPP_GCS_CONTACTS_PATH",
+    )
+    WHATSAPP_GCS_SAMPLES_PREFIX: str = Field(
+        default="kalika_enterprises/sales-metadata/sample-whatsapp-msg/",
+        alias="WHATSAPP_GCS_SAMPLES_PREFIX",
+    )
 
-    # --- Wechaty gateway (WhatsApp/WeChat via Node service) ---
+    # --- WAHA (https://github.com/devlikeapro/waha) ---
+    WAHA_API_URL: str = Field(default="", alias="WAHA_API_URL")
+    WAHA_API_KEY: str = Field(default="", alias="WAHA_API_KEY")
+    WAHA_SESSION: str = Field(default="default", alias="WAHA_SESSION")
+
+    # --- Wechaty / Baileys gateway (WhatsApp/WeChat via Node service) ---
     WHATSAPP_ENABLED: bool = Field(default=False, alias="WHATSAPP_ENABLED")
     WECHATY_GATEWAY_URL: str = Field(default="http://localhost:8788", alias="WECHATY_GATEWAY_URL")
     WECHATY_GATEWAY_TOKEN: str = Field(default="", alias="WECHATY_GATEWAY_TOKEN")
@@ -178,6 +224,8 @@ class Settings(BaseSettings):
 
     # --- ERP report sync (ERP-V1/Reports -> Dispatch/Orders) ---
     ERP_REPORT_PREFIX: str = Field(default="ERP-V1/Reports/", alias="ERP_REPORT_PREFIX")
+    ERP_RATE_PREFIX: str = Field(default="ERP-V1/Rates/", alias="ERP_RATE_PREFIX")
+    ERP_RATE_AUTO_APPROVE: bool = Field(default=False, alias="ERP_RATE_AUTO_APPROVE")
     ERP_CACHE_PATH: str = Field(default="gcs_data", alias="ERP_CACHE_PATH")
 
     # --- Tally Sales Register sync (kalika_sales2026/ -> dashboard/field views) ---
@@ -187,7 +235,10 @@ class Settings(BaseSettings):
     TALLY_UPLOAD_DIR: str = Field(default="gcs_data/tally_uploads", alias="TALLY_UPLOAD_DIR")
     TALLY_MAX_UPLOAD_BYTES: int = Field(default=5_000_000, alias="TALLY_MAX_UPLOAD_BYTES")
 
-    ADMIN_EMAILS: str = Field(default="ai.solutions@kalisoftai.in", alias="ADMIN_EMAILS")
+    ADMIN_EMAILS: str = Field(
+        default="ai.solutions@kalisoftai.in,ai.solutions@kalisoftiai.in,kalikaenterprises@gmail.com,kalika@kalika.local",
+        alias="ADMIN_EMAILS",
+    )
 
     # --- Deployment phases: preprod / stage / uat / prod ---
     DEPLOY_ENV: str = Field(default="preprod", alias="DEPLOY_ENV")

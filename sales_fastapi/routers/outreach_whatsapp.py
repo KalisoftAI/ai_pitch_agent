@@ -33,16 +33,30 @@ from ..models import (
 from ..pipeline_templates import CATALOGUE_LINK, PROFILE_LINK
 from ..security import get_current_user, require_admin
 from ..wechaty import WechatyGateway, verify_webhook_signature
+<<<<<<< HEAD
 from ..whatsapp_integration import BAILEYS, BaileysGateway, get_selected_integration
+=======
+from ..whatsapp_flow import (
+    DAILY_HARD_CAP,
+    DEFAULT_POST_LINKS,
+    build_intermediate_links_json,
+    build_wa_me_url,
+    build_whatsapp_dashboard_graph,
+    consume_daily_quota,
+    get_daily_quota,
+    load_flow_json,
+    load_gcs_contacts_workbook_bytes,
+    prepare_weekly_batch,
+    primary_wa_phone,
+    sync_sample_templates_to_db,
+)
+>>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
 
 router = APIRouter(prefix="/outreach-whatsapp", tags=["outreach-whatsapp"])
 
 CONTACT_PHONE = "+91 94055 36016"
 WEBSITE_URL = "https://www.kalikaindia.com"
-CTA = (
-    f"Reply YES for a quote or call/WhatsApp {CONTACT_PHONE}. "
-    f"Explore {WEBSITE_URL} - Team Kalika"
-)
+CTA = f"Reply YES for a quote or call/WhatsApp {CONTACT_PHONE}. Explore {WEBSITE_URL} - Team Kalika"
 SAMPLE_RATES = (
     ("stretch-film", "Stretch Film", 160.0),
     ("baby-roll", "Baby Roll", 164.0),
@@ -52,9 +66,11 @@ DEFAULT_TEMPLATES = (
         "name": "Daily rate + catalogue",
         "category": "rates",
         "body": (
-            "Namaste {{name}} ji, {{agent}} from Kalika Enterprises. "
-            "For {{company}}, today's rate for {{product}} is {{rate}} (GST extra). "
-            "Catalogue: {{catalog_url}} | Profile: {{profile_url}}\n"
+            "Namaste {{name}} ji, {{agent}} from Kalika Enterprises (MIDC Ahmednagar). "
+            "For {{company}}, today's indicative rate for {{product}} is {{rate}} (GST extra). "
+            "Factory capacity: 7-10 tons/day stretch film, hand & machine grade.\n\n"
+            "Sample video: https://storage.googleapis.com/sales-crm/Manufacturing-Data/kalika-videos/samples/WhatsApp%20Video%202026-11-20%20at%2021.13.52.mp4\n"
+            "Catalogue: {{catalog_url}}\nCompany profile: {{profile_url}}\n"
             "{{requirements}}"
         ),
     },
@@ -62,9 +78,11 @@ DEFAULT_TEMPLATES = (
         "name": "Requirement follow-up",
         "category": "follow_up",
         "body": (
-            "Namaste {{name}} ji, following up on the requirement shared by {{company}}: "
-            "{{requirements}}. Current rate: {{rate}}. Product details: {{product_url}} | "
-            "Catalogue: {{catalog_url}}"
+            "Namaste {{name}} ji, following up for {{company}} on: {{requirements}}. "
+            "We can support with suitable stretch film/packaging specs and dispatch planning. "
+            "Current rate: {{rate}}.\n\n"
+            "Watch factory video: https://storage.googleapis.com/sales-crm/Manufacturing-Data/kalika-videos/manufacturing/WhatsApp%20Video%202026-10-05%20at%201.51.37%20PM.mp4\n"
+            "Product details: {{product_url}}\nCatalogue: {{catalog_url}}"
         ),
     },
     {
@@ -72,8 +90,11 @@ DEFAULT_TEMPLATES = (
         "category": "introduction",
         "body": (
             "Namaste {{name}} ji, {{agent}} from Kalika Enterprises, Ahmednagar. "
-            "We manufacture stretch film, polybags, VCI bags, tapes and packaging materials. "
-            "Website: {{website_url}} | Catalogue: {{catalog_url}} | Rate: {{rate}}"
+            "We manufacture stretch film, polybags, VCI bags, BOPP tapes and industrial packaging materials "
+            "(7-10 tons/day capacity).\n\n"
+            "Sample video: https://storage.googleapis.com/sales-crm/Manufacturing-Data/kalika-videos/samples/WhatsApp%20Video%202026-11-20%20at%2021.13.52.mp4\n"
+            "Recent reel: https://www.instagram.com/reel/DejmP7AMb5j/\n"
+            "Website: {{website_url}}\nCatalogue: {{catalog_url}}\nRate reference: {{rate}}"
         ),
     },
 )
@@ -112,6 +133,8 @@ class PreviewIn(BaseModel):
     rate_ids: list[int] = Field(default_factory=list)
     contact_ids: list[int] = Field(default_factory=list)
     limit: int = Field(default=10, ge=1, le=50)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
 
 
 class RateIn(BaseModel):
@@ -132,7 +155,34 @@ class CampaignIn(BaseModel):
     rate_ids: list[int] = Field(default_factory=list)
     contact_ids: list[int] = Field(default_factory=list)
     segment: str = Field(default="", max_length=64)
-    limit: int = Field(default=100, ge=1, le=500)
+    limit: int = Field(default=49, ge=1, le=500)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
+
+
+class WeeklyPrepareIn(BaseModel):
+    template_id: int | None = None
+    contact_ids: list[int] = Field(default_factory=list)
+    segment: str = Field(default="", max_length=64)
+    limit: int = Field(default=49, ge=1, le=49)
+    image_url: str = Field(default="", max_length=1024)
+    post_link: str = Field(default="", max_length=1024)
+    include_unapproved: bool = False
+
+
+class FlowJsonIn(BaseModel):
+    use_local_model: bool = True
+    image_url: str = Field(default="", max_length=1024)
+
+
+class SingleSendIn(BaseModel):
+    mode: Literal["gateway", "manual_open"] = "gateway"
+    image_url: str = Field(default="", max_length=1024)
+
+
+class ApproveBatchIn(BaseModel):
+    contact_ids: list[int] = Field(default_factory=list)
+    limit: int = Field(default=49, ge=1, le=49)
 
 
 class EngagementIn(BaseModel):
@@ -154,12 +204,7 @@ def _today() -> str:
 
 
 def _phone(raw: str) -> str:
-    digits = re.sub(r"\D", "", raw or "")
-    if digits.startswith("0"):
-        return ""
-    if len(digits) == 10:
-        digits = "91" + digits
-    return digits if 11 <= len(digits) <= 15 else ""
+    return primary_wa_phone(raw or "")
 
 
 def _company_key(raw: str) -> str:
@@ -233,6 +278,10 @@ def _campaign_out(row: OutreachWhatsAppCampaign) -> dict:
 
 
 def _message_out(row: OutreachWhatsAppMessage) -> dict:
+    links = dict(row.links or {})
+    wa_me_url = links.get("wa_me_url") or (
+        build_wa_me_url(row.phone, row.rendered_body) if row.phone else ""
+    )
     return {
         "id": row.id,
         "campaign_id": row.campaign_id,
@@ -248,13 +297,13 @@ def _message_out(row: OutreachWhatsAppMessage) -> dict:
         "read_at": str(row.read_at) if row.read_at else None,
         "failed_at": str(row.failed_at) if row.failed_at else None,
         "error": row.error,
-        "links": row.links or {},
+        "image_url": links.get("image_url", ""),
+        "wa_me_url": wa_me_url,
+        "links": links,
     }
 
 
-def _rate_text(
-    db: Session, rate_ids: list[int], user_id: int
-) -> tuple[str, list[ProductRate]]:
+def _rate_text(db: Session, rate_ids: list[int], user_id: int) -> tuple[str, list[ProductRate]]:
     rates = [db.get(ProductRate, rate_id) for rate_id in rate_ids]
     rates = [
         rate
@@ -315,8 +364,14 @@ def _render_context(
     token: str = "",
 ) -> tuple[str, dict[str, str]]:
     ctx = _contact_context(db, contact)
-    catalog = _tracked_url(request, token, CATALOGUE_LINK, "catalog_download") if token else CATALOGUE_LINK
-    profile = _tracked_url(request, token, PROFILE_LINK, "profile_download") if token else PROFILE_LINK
+    catalog = (
+        _tracked_url(request, token, CATALOGUE_LINK, "catalog_download")
+        if token
+        else CATALOGUE_LINK
+    )
+    profile = (
+        _tracked_url(request, token, PROFILE_LINK, "profile_download") if token else PROFILE_LINK
+    )
     product = _tracked_url(request, token, WEBSITE_URL, "product_link") if token else WEBSITE_URL
     ctx.update(
         {
@@ -422,7 +477,10 @@ def _requirements_from_text(text: str) -> str:
     matched = [
         part
         for part in parts
-        if any(keyword in part.lower() for keyword in (*PRODUCT_KEYWORDS, "rate", "price", "quote", "requirement"))
+        if any(
+            keyword in part.lower()
+            for keyword in (*PRODUCT_KEYWORDS, "rate", "price", "quote", "requirement")
+        )
     ]
     return " | ".join(matched[:8])[:2000]
 
@@ -437,6 +495,7 @@ def status(
     baileys = BaileysGateway()
     return {
         "enabled": settings.WHATSAPP_ENABLED,
+<<<<<<< HEAD
         "gateway": existing_gateway.health(),
         "integration": selected,
         "selected_integration": selected,
@@ -453,6 +512,18 @@ def status(
         "templates": db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count(),
         "campaigns": db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count(),
         "messages": db.query(OutreachWhatsAppMessage).filter(OutreachWhatsAppMessage.user_id == user.id).count(),
+=======
+        "gateway": gateway.health(),
+        "templates": db.query(OutreachSmartTemplate)
+        .filter(OutreachSmartTemplate.user_id == user.id)
+        .count(),
+        "campaigns": db.query(OutreachWhatsAppCampaign)
+        .filter(OutreachWhatsAppCampaign.user_id == user.id)
+        .count(),
+        "messages": db.query(OutreachWhatsAppMessage)
+        .filter(OutreachWhatsAppMessage.user_id == user.id)
+        .count(),
+>>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
     }
 
 
@@ -514,7 +585,9 @@ def bootstrap(
     for item in DEFAULT_TEMPLATES:
         exists = (
             db.query(OutreachSmartTemplate)
-            .filter(OutreachSmartTemplate.user_id == user.id, OutreachSmartTemplate.name == item["name"])
+            .filter(
+                OutreachSmartTemplate.user_id == user.id, OutreachSmartTemplate.name == item["name"]
+            )
             .first()
         )
         if exists is not None:
@@ -536,7 +609,9 @@ def bootstrap(
         "products_created": created_products,
         "rates_created": created_rates,
         "templates_created": created_templates,
-        "rates": [{"product": name, "rate": amount, "unit": "kg"} for _, name, amount in SAMPLE_RATES],
+        "rates": [
+            {"product": name, "rate": amount, "unit": "kg"} for _, name, amount in SAMPLE_RATES
+        ],
     }
 
 
@@ -562,7 +637,9 @@ def create_template(
 ):
     exists = (
         db.query(OutreachSmartTemplate)
-        .filter(OutreachSmartTemplate.user_id == user.id, OutreachSmartTemplate.name == payload.name)
+        .filter(
+            OutreachSmartTemplate.user_id == user.id, OutreachSmartTemplate.name == payload.name
+        )
         .first()
     )
     if exists is not None:
@@ -645,7 +722,9 @@ def preview_template(
     if payload.contact_ids:
         contacts = (
             db.query(MarketingCompany)
-            .filter(MarketingCompany.user_id == user.id, MarketingCompany.id.in_(payload.contact_ids))
+            .filter(
+                MarketingCompany.user_id == user.id, MarketingCompany.id.in_(payload.contact_ids)
+            )
             .limit(payload.limit)
             .all()
         )
@@ -852,7 +931,9 @@ def create_campaign(
         raise HTTPException(status_code=400, detail="No approved contacts selected")
     not_approved = [c.id for c in contacts if not c.marketing_approved]
     if not_approved:
-        raise HTTPException(status_code=409, detail="Imported contacts need approval before marketing")
+        raise HTTPException(
+            status_code=409, detail="Imported contacts need approval before marketing"
+        )
 
     campaign = OutreachWhatsAppCampaign(
         user_id=user.id,
@@ -1127,20 +1208,18 @@ def engagement_dashboard(
 ):
     since = _now() - timedelta(days=days)
     campaigns = (
-        db.query(OutreachWhatsAppCampaign)
-        .filter(OutreachWhatsAppCampaign.user_id == user.id)
-        .all()
+        db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).all()
     )
     messages = (
         db.query(OutreachWhatsAppMessage)
-        .filter(OutreachWhatsAppMessage.user_id == user.id, OutreachWhatsAppMessage.created_at >= since)
+        .filter(
+            OutreachWhatsAppMessage.user_id == user.id, OutreachWhatsAppMessage.created_at >= since
+        )
         .all()
     )
     message_ids = [m.id for m in messages]
     events = (
-        db.query(OutreachEngagementEvent)
-        .filter(OutreachEngagementEvent.user_id == user.id)
-        .all()
+        db.query(OutreachEngagementEvent).filter(OutreachEngagementEvent.user_id == user.id).all()
     )
     events = [e for e in events if e.message_id in set(message_ids)]
 
@@ -1212,9 +1291,7 @@ def engagement_dashboard(
         "days": days,
         "totals": totals,
         "rates": {
-            "delivery_rate": round(
-                ((sent_total - totals["failed"]) / sent_total) * 100, 1
-            )
+            "delivery_rate": round(((sent_total - totals["failed"]) / sent_total) * 100, 1)
             if sent_total
             else 0.0,
             "read_rate": round((totals["read"] / sent_total) * 100, 1) if sent_total else 0.0,
@@ -1227,7 +1304,9 @@ def engagement_dashboard(
         },
         "daily": [{"date": day, **values} for day, values in sorted(daily.items())],
         "campaigns": [_campaign_out(row) for row in campaigns],
-        "contacts": sorted(contact_stats.values(), key=lambda row: (row["read"], row["clicks"]), reverse=True),
+        "contacts": sorted(
+            contact_stats.values(), key=lambda row: (row["read"], row["clicks"]), reverse=True
+        ),
     }
 
 
@@ -1272,7 +1351,9 @@ def import_sales_data(
                 key = _company_key(company)
                 existing = (
                     db.query(MarketingCompany)
-                    .filter(MarketingCompany.user_id == user.id, MarketingCompany.company_key == key)
+                    .filter(
+                        MarketingCompany.user_id == user.id, MarketingCompany.company_key == key
+                    )
                     .first()
                 )
                 if existing is None:
@@ -1284,7 +1365,9 @@ def import_sales_data(
                             contact_name=(record.get("name") or "").strip(),
                             phone=(record.get("phone") or "").strip(),
                             email=(record.get("email") or "").strip(),
-                            requirements=(record.get("requirements") or record.get("notes") or "").strip(),
+                            requirements=(
+                                record.get("requirements") or record.get("notes") or ""
+                            ).strip(),
                             marketing_approved=False,
                             source_reference=f"{name}",
                             source_file=name,
@@ -1319,7 +1402,10 @@ def import_sales_data(
         if existing is None and phone:
             existing = (
                 db.query(MarketingCompany)
-                .filter(MarketingCompany.user_id == user.id, MarketingCompany.phone.like(f"%{phone[-10:]}%"))
+                .filter(
+                    MarketingCompany.user_id == user.id,
+                    MarketingCompany.phone.like(f"%{phone[-10:]}%"),
+                )
                 .first()
             )
         if existing is None:
@@ -1362,3 +1448,188 @@ def import_sales_data(
         commit=True,
     )
     return {"created": created, "updated": updated, "skipped": skipped, "sources": sources}
+
+
+class GenerateLinksRequest(BaseModel):
+    use_slm: bool = True
+    contacts_limit: int = 50
+
+
+class WeeklyBatchRequest(BaseModel):
+    template_id: int | None = None
+    contact_ids: list[int] | None = None
+    segment: str = ""
+    limit: int = DAILY_HARD_CAP
+    image_url: str = ""
+    post_link: str = ""
+    include_unapproved: bool = False
+
+
+class SendSingleMessageRequest(BaseModel):
+    phone: str
+    message: str
+    image_url: str | None = None
+    channel: Literal["wechaty", "waha", "baileys", "wa_me", "manual"] = "waha"
+
+
+@router.get("/whatsapp-flow/status")
+def get_whatsapp_flow_status(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    quota = get_daily_quota(db)
+    contacts_count = (
+        db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
+    )
+    templates_count = (
+        db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count()
+    )
+    campaigns_count = (
+        db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count()
+    )
+    return {
+        "status": "ready",
+        "quota": quota,
+        "contacts_count": contacts_count,
+        "templates_count": templates_count,
+        "campaigns_count": campaigns_count,
+        "default_post_links": DEFAULT_POST_LINKS,
+        "gcs_config": {
+            "contacts_path": settings.WHATSAPP_GCS_CONTACTS_PATH,
+            "samples_prefix": settings.WHATSAPP_GCS_SAMPLES_PREFIX,
+        },
+        "anti_ban": {
+            "daily_hard_cap": DAILY_HARD_CAP,
+            "min_delay_sec": settings.WHATSAPP_MIN_DELAY_SEC,
+            "max_delay_sec": settings.WHATSAPP_MAX_DELAY_SEC,
+        },
+    }
+
+
+@router.post("/whatsapp-flow/sync-templates")
+def sync_whatsapp_flow_templates(
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    synced = sync_sample_templates_to_db(db, user)
+    return {"status": "success", "synced_templates": len(synced), "templates": synced}
+
+
+@router.post("/whatsapp-flow/generate-links")
+def generate_whatsapp_intermediate_links(
+    payload: GenerateLinksRequest = GenerateLinksRequest(),
+    request: Request = None,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    res = build_intermediate_links_json(
+        db=db,
+        user=user,
+        base_url=base_url,
+        use_local_model=payload.use_slm,
+    )
+    return res
+
+
+@router.get("/whatsapp-flow/weekly-batch")
+def get_or_prepare_weekly_batch(
+    template_id: int | None = Query(None),
+    segment: str = Query(""),
+    limit: int = Query(DAILY_HARD_CAP),
+    image_url: str = Query(""),
+    post_link: str = Query(""),
+    include_unapproved: bool = Query(False),
+    request: Request = None,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    return prepare_weekly_batch(
+        db,
+        user,
+        template_id=template_id,
+        segment=segment,
+        limit=limit,
+        image_url=image_url,
+        post_link=post_link,
+        include_unapproved=include_unapproved,
+        base_url=base_url,
+    )
+
+
+@router.post("/whatsapp-flow/weekly-batch")
+def post_prepare_weekly_batch(
+    payload: WeeklyBatchRequest,
+    request: Request,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    base_url = str(request.base_url).rstrip("/") if request else ""
+    return prepare_weekly_batch(
+        db,
+        user,
+        template_id=payload.template_id,
+        contact_ids=payload.contact_ids,
+        segment=payload.segment,
+        limit=payload.limit,
+        image_url=payload.image_url,
+        post_link=payload.post_link,
+        include_unapproved=payload.include_unapproved,
+        base_url=base_url,
+    )
+
+
+@router.post("/whatsapp-flow/send-single")
+def send_single_whatsapp_message(
+    payload: SendSingleMessageRequest,
+    user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    phone = primary_wa_phone(payload.phone)
+    if not phone:
+        raise HTTPException(status_code=400, detail="Invalid WhatsApp phone number")
+
+    quota = get_daily_quota(db)
+    if quota["remaining"] <= 0 and payload.channel not in ("wa_me", "manual"):
+        raise HTTPException(
+            status_code=429,
+            detail=f"Daily WhatsApp safety cap reached ({quota['cap']}/day). Use Copy & Open (wa.me) or retry tomorrow.",
+        )
+
+    wa_me_url = build_wa_me_url(phone, payload.message)
+    if payload.channel in ("wa_me", "manual"):
+        return {
+            "status": "assisted_ready",
+            "channel": payload.channel,
+            "phone": phone,
+            "wa_me_url": wa_me_url,
+            "image_url": payload.image_url or "",
+            "message": payload.message,
+        }
+
+    gateway = WechatyGateway()
+    if payload.image_url:
+        result = gateway.send_image(phone, payload.image_url, caption=payload.message)
+    else:
+        result = gateway.send(phone, payload.message)
+
+    if result.get("success"):
+        consume_daily_quota(db, 1)
+
+    return {
+        "status": "dispatched" if result.get("success") else "failed",
+        "result": result,
+        "phone": phone,
+        "wa_me_url": wa_me_url,
+        "quota": get_daily_quota(db),
+    }
+
+
+@router.get("/whatsapp-flow/graph")
+def get_whatsapp_dashboard_graph(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return build_whatsapp_dashboard_graph(db=db, user=user)
+
