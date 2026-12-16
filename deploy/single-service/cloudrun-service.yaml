@@ -70,8 +70,8 @@ spec:
             failureThreshold: 3
           env:
             # --- ingress / runtime -------------------------------------------
-            - name: PORT
-              value: "8080"
+            # PORT is injected by Cloud Run (8080); it is a reserved env name
+            # and must NOT be declared here. entrypoint.sh captures it.
             # FastAPI -> Baileys sidecar, inside this same container.
             - name: BAILEYS_API_URL
               value: "http://127.0.0.1:3001"

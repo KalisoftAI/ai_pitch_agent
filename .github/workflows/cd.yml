@@ -207,7 +207,9 @@ jobs:
           # Single-container production wiring (main branch only).
           EXEC_ARGS=()
           if [ "${{ needs.resolve.outputs.environment }}" = "production" ]; then
-            ENV_VARS="$ENV_VARS|PORT=8080|AUTH_BACKEND=gcs|GCS_AUTH_BUCKET=${{ needs.resolve.outputs.auth_bucket }}|GCS_AUTH_PREFIX=whatsapp/auth|BAILEYS_API_URL=http://127.0.0.1:3001"
+            # PORT is a Cloud Run reserved env var (injected automatically as 8080);
+            # never set it explicitly or the deploy fails.
+            ENV_VARS="$ENV_VARS|AUTH_BACKEND=gcs|GCS_AUTH_BUCKET=${{ needs.resolve.outputs.auth_bucket }}|GCS_AUTH_PREFIX=whatsapp/auth|BAILEYS_API_URL=http://127.0.0.1:3001"
             EXEC_ARGS+=(--execution-environment "${{ needs.resolve.outputs.execution_environment }}")
           fi
 
