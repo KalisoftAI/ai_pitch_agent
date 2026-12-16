@@ -247,15 +247,11 @@ class WhatsAppMediaIn(BaseModel):
 
 class WhatsAppSendRequest(BaseModel):
     to: str = Field(..., min_length=1, max_length=128)
-<<<<<<< HEAD
     text: str = Field(default="", max_length=4096)
     message: Optional[str] = Field(default=None, max_length=4096)
     media: Optional[WhatsAppMediaIn] = None
     integration: Optional[str] = Field(default=None, max_length=32)
-=======
-    text: str = Field(..., min_length=1, max_length=4096)
     image_url: str = Field(default="", max_length=1024)
->>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
 
 
 class WhatsAppSendResponse(BaseModel):

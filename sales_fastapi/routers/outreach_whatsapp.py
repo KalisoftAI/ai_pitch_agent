@@ -33,9 +33,7 @@ from ..models import (
 from ..pipeline_templates import CATALOGUE_LINK, PROFILE_LINK
 from ..security import get_current_user, require_admin
 from ..wechaty import WechatyGateway, verify_webhook_signature
-<<<<<<< HEAD
 from ..whatsapp_integration import BAILEYS, BaileysGateway, get_selected_integration
-=======
 from ..whatsapp_flow import (
     DAILY_HARD_CAP,
     DEFAULT_POST_LINKS,
@@ -50,7 +48,6 @@ from ..whatsapp_flow import (
     primary_wa_phone,
     sync_sample_templates_to_db,
 )
->>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
 
 router = APIRouter(prefix="/outreach-whatsapp", tags=["outreach-whatsapp"])
 
@@ -495,7 +492,6 @@ def status(
     baileys = BaileysGateway()
     return {
         "enabled": settings.WHATSAPP_ENABLED,
-<<<<<<< HEAD
         "gateway": existing_gateway.health(),
         "integration": selected,
         "selected_integration": selected,
@@ -512,18 +508,6 @@ def status(
         "templates": db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count(),
         "campaigns": db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count(),
         "messages": db.query(OutreachWhatsAppMessage).filter(OutreachWhatsAppMessage.user_id == user.id).count(),
-=======
-        "gateway": gateway.health(),
-        "templates": db.query(OutreachSmartTemplate)
-        .filter(OutreachSmartTemplate.user_id == user.id)
-        .count(),
-        "campaigns": db.query(OutreachWhatsAppCampaign)
-        .filter(OutreachWhatsAppCampaign.user_id == user.id)
-        .count(),
-        "messages": db.query(OutreachWhatsAppMessage)
-        .filter(OutreachWhatsAppMessage.user_id == user.id)
-        .count(),
->>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
     }
 
 

@@ -58,7 +58,6 @@ def _existing_status(db: Session, user: User) -> dict[str, Any]:
     }
 
 
-<<<<<<< HEAD
 def _baileys_status() -> dict[str, Any]:
     gateway = BaileysGateway()
     status = gateway.health()
@@ -113,7 +112,6 @@ def set_integration(
     return {"integration": selected, "selected": selected}
 
 
-=======
 @router.get("/qr")
 def whatsapp_qr(user: User = Depends(get_current_user)):
     gateway = WechatyGateway()
@@ -124,7 +122,6 @@ def whatsapp_qr(user: User = Depends(get_current_user)):
     }
 
 
->>>>>>> ed88f6c40d71874f1c77631a720dddc8f897f1f1
 @router.get("/messages", response_model=list[WhatsAppMessageOut])
 def list_messages(
     limit: int = 50,
