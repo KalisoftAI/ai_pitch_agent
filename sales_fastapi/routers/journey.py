@@ -16,6 +16,7 @@ from ..customer_journey import (
 )
 from ..database import get_db
 from ..models import User
+from ..sales_activity import parse_occurred_at
 from ..security import get_current_user
 
 router = APIRouter(prefix="/journey", tags=["journey"])
@@ -29,6 +30,14 @@ class JourneyEventIn(BaseModel):
     channel: str = ""
     detail: str = ""
     meta: dict = Field(default_factory=dict)
+    # Optional sales-activity index fields (backward compatible).
+    activity_type: str = ""
+    outcome: str = ""
+    executive: str = ""
+    value_inr: float = 0.0
+    occurred_at: str = ""
+    source_ref: str = ""
+    company_key: str = ""
 
 
 @router.get("/patterns")
@@ -51,6 +60,16 @@ def add_event(
         detail=payload.detail,
         meta=payload.meta,
     )
+    # Mirror onto the same table's activity-index columns when supplied.
+    if payload.activity_type:
+        row.activity_type = payload.activity_type[:32]
+        row.outcome = payload.outcome[:64]
+        row.executive = payload.executive[:128]
+        row.value_inr = float(payload.value_inr or 0)
+        row.company_key = payload.company_key[:255]
+        row.source_ref = payload.source_ref[:128]
+        row.occurred_at = parse_occurred_at(payload.occurred_at or None)
+        db.flush()
     return {"id": row.id, "stage": row.stage, "event": row.event, "created_at": str(row.created_at)}
 
 

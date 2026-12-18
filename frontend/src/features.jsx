@@ -1463,6 +1463,7 @@ function OutreachDashboard({ initialData = null, goSend }) {
   const [days, setDays] = useState(14);
   const [data, setData] = useState(initialData);
   const [camps, setCamps] = useState(null);
+  const [sales, setSales] = useState(null);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState("");
   const [drill, setDrill] = useState(null); // {title, columns, rows, note}
@@ -1471,11 +1472,12 @@ function OutreachDashboard({ initialData = null, goSend }) {
   const load = async () => {
     setLoading(true); setError("");
     try {
-      const [an, ca] = await Promise.all([
+      const [an, ca, sa] = await Promise.all([
         request(`/email/sync/analytics?days=${days}`),
         request(`/campaigns/analytics?days=${days}`).catch(() => null),
+        request(`/sales-activity/summary?days=${days}`).catch(() => null),
       ]);
-      setData(an); setCamps(ca);
+      setData(an); setCamps(ca); setSales(sa);
     } catch (e) { setError(e.message || "Analytics unavailable"); }
     finally { setLoading(false); }
   };
@@ -1490,6 +1492,38 @@ function OutreachDashboard({ initialData = null, goSend }) {
   const maxCh = Math.max(1, ...chRows.map((c) => Math.max(c.sent || 0, c.failed || 0, c.pending || 0)));
   const topCamps = (camps?.by_campaign || []).slice(0, 8);
   const maxCamp = Math.max(1, ...topCamps.map((c) => Math.max(c.sent || 0, c.total || 0)));
+
+  // Real sales-activity aggregation (single cached backend call).
+  const sa = sales?.totals || {};
+  const funnelRows = sales?.sales_conversion_funnel || [];
+  const maxFunnel = Math.max(1, ...funnelRows.map((f) => f.count || 0));
+  const execRows = sales?.executives || [];
+  const maxExec = Math.max(1, ...execRows.map((e) => e.activities || 0));
+  const milestoneRows = sales?.milestones || [];
+  const activityDaily = sales?.daily || [];
+  const maxActivityDay = Math.max(1, ...activityDaily.map((d) => d.total || 0));
+  const salesKpis = [
+    { label: "Marketing companies", value: sa.total_marketing_companies || 0, sub: "master contact table", key: "companies" },
+    { label: "Total contacts", value: sa.total_contacts || 0, sub: "imported contact records", key: "contacts" },
+    { label: "Calls made", value: sa.calls_made || 0, sub: "call log + logged calls", key: "calls" },
+    { label: "WhatsApp sent", value: sa.whatsapp_sent || 0, sub: `pending ${sa.whatsapp_pending || 0} / failed ${sa.whatsapp_failed || 0}`, key: "wa" },
+    { label: "Follow-ups due", value: sa.follow_ups_due || 0, sub: `overdue ${sa.follow_ups_overdue || 0}`, key: "followups" },
+    { label: "Deals won", value: sa.deals_won || 0, sub: `lost ${sa.deals_lost || 0}`, key: "deals" },
+    { label: "Total deal value", value: fmtMoney(sa.total_deal_value || 0), sub: "won deal value", key: "dealvalue", text: true },
+    { label: "Call-to-deal", value: `${sa.call_to_deal_conversion_pct || 0}%`, sub: "conversion rate", key: "conversion", text: true },
+    { label: "Milestone progress", value: `${sa.milestone_progress_pct || 0}%`, sub: `${milestoneRows.length} goal(s)`, key: "milestones", text: true },
+  ];
+  const drillSales = (kpi) => {
+    let columns = ["Metric", "Value"]; let rows = []; let note = "Real activity records.";
+    if (kpi.key === "companies" || kpi.key === "contacts") { columns = ["Funnel stage", "Companies"]; rows = funnelRows.map((f) => [f.stage, String(f.count)]); }
+    else if (kpi.key === "calls") { columns = ["Outcome", "Calls"]; rows = Object.entries(sales?.call_outcomes || {}).map(([k, v]) => [k, String(v)]); if (!rows.length) rows = [["Daily call log", String(sa.calls_made || 0)]]; }
+    else if (kpi.key === "wa") { columns = ["Status", "Messages"]; rows = Object.entries(sales?.whatsapp_status || {}).map(([k, v]) => [k, String(v)]); }
+    else if (kpi.key === "followups") { columns = ["Metric", "Value"]; rows = [["Due", String(sa.follow_ups_due || 0)], ["Overdue", String(sa.follow_ups_overdue || 0)], ["Completed", String(sa.follow_ups_completed || 0)]]; }
+    else if (kpi.key === "deals" || kpi.key === "dealvalue") { columns = ["Sales progress", "Companies"]; rows = Object.entries(sales?.sales_progress || {}).map(([k, v]) => [k, String(v)]); }
+    else if (kpi.key === "conversion") { columns = ["Stage", "Companies"]; rows = funnelRows.map((f) => [f.stage, String(f.count)]); }
+    else if (kpi.key === "milestones") { columns = ["Goal", "Executive", "Target", "Actual", "Progress"]; rows = milestoneRows.map((m) => [m.title, m.sales_person, String(m.target_value), String(m.activity_value), `${m.progress_pct}%`]); }
+    setDrill({ title: `${kpi.label} - real data (last ${days} days)`, columns, rows, note });
+  };
 
   const kpis = [
     { label: "Emails fetched", value: mail.fetched || 0, sub: "IMAP sync", color: "#3b82f6", key: "fetched" },
@@ -1610,6 +1644,55 @@ function OutreachDashboard({ initialData = null, goSend }) {
             ) : <small className="muted">Run a campaign to see performance.</small>}
           </div>
         </div>
+
+        {/* Real sales-activity analytics (journey_events + marketing_companies + goals) */}
+        <div className="dash-charts" style={{ marginTop: 14 }}>
+          <div className="dash-chart" style={{ gridColumn: "1 / -1" }}>
+            <b>Sales activity - real data (last {days} days)</b>
+            <div className="kpi-grid" style={{ marginTop: 10 }}>
+              {salesKpis.map((k) => (
+                <button type="button" className="kpi-card" key={k.key} onClick={() => drillSales(k)} title="Click for drill-down">
+                  <small>{k.label}</small><b>{k.text ? k.value : Number(k.value || 0).toLocaleString("en-IN")}</b><span className="muted">{k.sub}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="dash-chart">
+            <b>Sales conversion funnel</b>
+            {funnelRows.length ? <div className="chart-hbars">
+              {funnelRows.map((f) => <div className="hbar-row" key={f.stage}><span className="hbar-label">{f.stage}</span><span className="hbar-track"><i className="b-sent" style={{ width: `${((f.count || 0) / maxFunnel) * 100}%` }} /></span><small>{f.count}</small></div>)}
+            </div> : <small className="muted">No funnel data.</small>}
+          </div>
+
+          <div className="dash-chart">
+            <b>Executive-wise performance</b>
+            {execRows.length ? <div className="chart-hbars">
+              {execRows.map((e) => <div className="hbar-row" key={e.executive}><span className="hbar-label" title={e.executive}>{e.executive.slice(0, 16)}</span><span className="hbar-track"><i className="b-sent" style={{ width: `${((e.activities || 0) / maxExec) * 100}%` }} /></span><small>{e.calls} calls / {e.whatsapp_sent} WA</small></div>)}
+            </div> : <small className="muted">No attributed activity yet.</small>}
+          </div>
+
+          <div className="dash-chart">
+            <b>Daily activity (real events)</b>
+            {activityDaily.length ? <div className="chart-bars">
+              {activityDaily.slice(-14).map((d) => <div className="chart-col" key={d.day} title={`${d.day}: ${d.total}`}><i style={{ height: `${Math.max(4, ((d.total || 0) / maxActivityDay) * 100)}%` }} /><small>{d.day.slice(5)}</small></div>)}
+            </div> : <small className="muted">No activity in range.</small>}
+          </div>
+
+          <div className="dash-chart">
+            <b>Milestone progress</b>
+            {milestoneRows.length ? <div className="chart-hbars">
+              {milestoneRows.map((m) => <div className="hbar-row" key={m.id}><span className="hbar-label" title={m.title}>{m.title.slice(0, 16)}</span><span className="hbar-track"><i className="b-sent" style={{ width: `${m.progress_pct}%` }} /></span><small>{m.progress_pct}%</small></div>)}
+            </div> : <small className="muted">No goals yet - add them in Field Tracker / Goals.</small>}
+          </div>
+
+          <div className="dash-chart">
+            <b>Campaign performance (sales activity)</b>
+            {(sales?.campaign_performance || []).length ? <div className="chart-hbars">
+              {sales.campaign_performance.slice(0, 8).map((c) => <div className="hbar-row" key={c.id}><span className="hbar-label" title={c.name}>{c.name.slice(0, 16)}</span><span className="hbar-track"><i className="b-sent" style={{ width: `${Math.min(100, c.total ? (c.sent / c.total) * 100 : 0)}%` }} /></span><small>{c.sent}/{c.total}</small></div>)}
+            </div> : <small className="muted">No campaigns recorded.</small>}
+          </div>
+        </div>
       </>)}
 
       {drill && (
@@ -1658,6 +1741,92 @@ function readOutreachHandoff() {
   } catch { }
   sessionStorage.removeItem("outreach_contact_ids");
   return { openSend, source, ids };
+}
+
+function ContactActivity({ contactId, row, onNotice, onChanged }) {
+  const [items, setItems] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [call, setCall] = useState({ occurred_at: "", outcome: "", detail: "", executive: "" });
+  const [deal, setDeal] = useState({ deal_status: "", deal_value: "", closing_date: "", deal_remarks: "", funnel_stage: "", sales_progress: "", executive: "" });
+
+  const load = () => {
+    setLoading(true);
+    request(`/sales-activity/timeline?contact_id=${contactId}&limit=100`)
+      .then((d) => setItems(Array.isArray(d?.items) ? d.items : []))
+      .catch(() => setItems([]))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, [contactId]);
+
+  const act = async (path, body, message) => {
+    setBusy(true);
+    try {
+      await request(path, { method: "POST", body: JSON.stringify(body) });
+      onNotice?.({ type: "success", text: message });
+      load();
+      onChanged?.();
+    } catch (e) { onNotice?.({ type: "error", text: e.message }); }
+    finally { setBusy(false); }
+  };
+
+  const logCall = () => act("/sales-activity/events", {
+    activity_type: "call", event: "call_logged", contact_id: contactId, channel: "call",
+    outcome: call.outcome || "reached", executive: call.executive,
+    occurred_at: call.occurred_at, detail: call.detail, stage: "interest",
+  }, "Call logged.");
+  const completeFollowUp = () => act(`/sales-activity/follow-ups/${contactId}/complete`, { note: "Marked completed in Contacts" }, "Follow-up marked completed.");
+  const saveDeal = () => act(`/sales-activity/deals/${contactId}/stage`, {
+    ...deal, deal_value: Number(deal.deal_value || 0),
+  }, "Deal / sales stage updated.");
+  const milestone = () => act("/sales-activity/milestones", {
+    title: `Milestone: ${row.company || "contact"}`, contact_id: contactId,
+    executive: deal.executive, detail: deal.deal_remarks || "Milestone recorded from Contacts",
+  }, "Milestone recorded.");
+
+  return (
+    <div className="wx-activity-panel" aria-label="Contact activity">
+      <div className="wx-activity-head"><b>Activity history</b><small className="muted">{items.length} event(s)</small><button className="link-button" onClick={load} disabled={loading}>{loading ? "Loading..." : "Refresh"}</button></div>
+      {!items.length && <div className="empty-state"><Clock size={18} /><p>No activity recorded yet.</p></div>}
+      {!!items.length && <div className="wx-activity-list">
+        {items.slice(0, 20).map((it) => (
+          <div className="wx-activity-item" key={it.id}>
+            <span className="contact-tag">{it.activity_type || "event"}</span>
+            <b>{it.outcome || it.event}</b>
+            <small className="muted">{String(it.occurred_at || it.created_at || "").slice(0, 16)}</small>
+            {it.executive && <small> · {it.executive}</small>}
+            {it.detail && <small className="wx-activity-detail">{it.detail.slice(0, 180)}</small>}
+          </div>
+        ))}
+      </div>}
+
+      <div className="wx-activity-forms">
+        <div className="wx-activity-form">
+          <b>Log call</b>
+          <div className="row-edit-grid">
+            <label>Date<input type="date" value={call.occurred_at} onChange={(e) => setCall({ ...call, occurred_at: e.target.value })} /></label>
+            <label>Outcome<select value={call.outcome} onChange={(e) => setCall({ ...call, outcome: e.target.value })}><option value="">reached</option>{["not answered", "invalid number", "busy", "switched off", "not interested", "call later", "no requirement", "details sent", "reached", "quotation sent"].map((o) => <option key={o} value={o}>{o}</option>)}</select></label>
+            <label>Calling executive<input value={call.executive} onChange={(e) => setCall({ ...call, executive: e.target.value })} /></label>
+            <label className="wide">Remarks<input value={call.detail} onChange={(e) => setCall({ ...call, detail: e.target.value })} /></label>
+          </div>
+          <div className="button-row"><button className="primary-button" onClick={logCall} disabled={busy}>Log call</button><button className="secondary-button" onClick={completeFollowUp} disabled={busy}>Complete follow-up</button></div>
+        </div>
+        <div className="wx-activity-form">
+          <b>Deal / sales stage</b>
+          <div className="row-edit-grid">
+            <label>Deal status<select value={deal.deal_status} onChange={(e) => setDeal({ ...deal, deal_status: e.target.value })}><option value="">unchanged</option><option value="open">open</option><option value="won">won</option><option value="lost">lost</option></select></label>
+            <label>Deal value<input type="number" min="0" value={deal.deal_value} onChange={(e) => setDeal({ ...deal, deal_value: e.target.value })} /></label>
+            <label>Closing date<input type="date" value={deal.closing_date} onChange={(e) => setDeal({ ...deal, closing_date: e.target.value })} /></label>
+            <label>Executive<input value={deal.executive} onChange={(e) => setDeal({ ...deal, executive: e.target.value })} /></label>
+            <label>Funnel stage<select value={deal.funnel_stage} onChange={(e) => setDeal({ ...deal, funnel_stage: e.target.value })}><option value="">unchanged</option>{["awareness", "interest", "decision", "action"].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+            <label>Sales progress<select value={deal.sales_progress} onChange={(e) => setDeal({ ...deal, sales_progress: e.target.value })}><option value="">unchanged</option>{["new", "contacted", "interested", "quoted", "negotiating", "video_sent", "catalog_sent", "requirements_requested", "rate_requested", "quote_sent", "material_sent", "won", "lost"].map((s) => <option key={s} value={s}>{s}</option>)}</select></label>
+            <label className="wide">Deal remarks<input value={deal.deal_remarks} onChange={(e) => setDeal({ ...deal, deal_remarks: e.target.value })} /></label>
+          </div>
+          <div className="button-row"><button className="primary-button" onClick={saveDeal} disabled={busy}>Save deal / stage</button><button className="secondary-button" onClick={milestone} disabled={busy}>Record milestone</button></div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function MarketingCompanies({ onNotice }) {
@@ -1737,6 +1906,7 @@ export function MarketingCompanies({ onNotice }) {
   const [dupBusy, setDupBusy] = useState(false);
   const [expandRow, setExpandRow] = useState(null);
   const [rowEdit, setRowEdit] = useState(null);
+  const [newCompany, setNewCompany] = useState(null);
   const [syncPath, setSyncPath] = useState("");
   const [activity, setActivity] = useState({});
   const [outreachAn, setOutreachAn] = useState(null);
@@ -1753,6 +1923,33 @@ export function MarketingCompanies({ onNotice }) {
       (Array.isArray(rows) ? rows : []).forEach((a) => { map[a.contact_id] = a; });
       setActivity(map);
     } catch { /* activity is best-effort */ }
+  };
+
+  // Legacy "marketing" deep-link from Overview (funnel stage / due follow-ups).
+  useEffect(() => {
+    const apply = () => {
+      const stage = sessionStorage.getItem("marketing_funnel_filter") || "";
+      const due = sessionStorage.getItem("marketing_due_follow_up") === "true";
+      sessionStorage.removeItem("marketing_funnel_filter");
+      sessionStorage.removeItem("marketing_due_follow_up");
+      if (stage) setFunnelStageFilter(stage);
+      if (due) setDueFollowupsOnly(true);
+      setMTab("send"); setSendStep("contacts");
+    };
+    window.addEventListener("sales:marketing-filter", apply);
+    return () => window.removeEventListener("sales:marketing-filter", apply);
+  }, []);
+
+  const addCompany = async () => {
+    if (!newCompany?.company?.trim()) { onNotice?.({ type: "error", text: "Company name is required." }); return; }
+    setBusy(true);
+    try {
+      await request("/marketing-companies", { method: "POST", body: JSON.stringify({ ...newCompany, company: newCompany.company.trim() }) });
+      setNewCompany(null);
+      onNotice?.({ type: "success", text: "Company added." });
+      await load(); await loadActivity();
+    } catch (e) { onNotice?.({ type: "error", text: e.message }); }
+    finally { setBusy(false); }
   };
   const fileInputRef = React.useRef(null);
 
@@ -1921,14 +2118,29 @@ export function MarketingCompanies({ onNotice }) {
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "selected_contacts.csv"; a.click(); URL.revokeObjectURL(a.href);
   };
+  const startRowEdit = (row) => setRowEdit({
+    id: row.id, company: row.company || "", contact_name: row.contact_name || "", email: row.email || "",
+    phone: row.phone || "", category: row.category || "", segment: row.segment || "",
+    call_status: row.call_status || "", requirements: row.requirements || "",
+    follow_up_date: row.follow_up_date || "", next_action: row.next_action || "",
+    funnel_stage: row.funnel_stage || "", sales_progress: row.sales_progress || "",
+    deal_status: row.deal_status || "", deal_value: row.deal_value || 0,
+    closing_date: row.closing_date || "", deal_remarks: row.deal_remarks || "",
+  });
   const saveRowEdit = async () => {
     if (!rowEdit) return;
     setBusy(true);
     try {
       const isSaved = contactSource === "contacts";
-      const body = isSaved
-        ? JSON.stringify({ name: rowEdit.contact_name, phone: rowEdit.phone, intent: rowEdit.category, context: rowEdit.requirements })
-        : JSON.stringify({ phone: rowEdit.phone, email: normalizeEmail(rowEdit.email), contact_name: rowEdit.contact_name, category: rowEdit.category, call_status: rowEdit.call_status, requirements: rowEdit.requirements, follow_up_date: rowEdit.follow_up_date });
+      let body;
+      if (isSaved) {
+        body = JSON.stringify({ name: rowEdit.contact_name, phone: rowEdit.phone, intent: rowEdit.category, context: rowEdit.requirements });
+      } else {
+        const fields = { company: rowEdit.company, phone: rowEdit.phone, email: normalizeEmail(rowEdit.email), contact_name: rowEdit.contact_name, category: rowEdit.category, segment: rowEdit.segment, call_status: rowEdit.call_status, requirements: rowEdit.requirements, follow_up_date: rowEdit.follow_up_date, next_action: rowEdit.next_action, funnel_stage: rowEdit.funnel_stage, sales_progress: rowEdit.sales_progress, deal_status: rowEdit.deal_status, deal_value: Number(rowEdit.deal_value || 0), closing_date: rowEdit.closing_date, deal_remarks: rowEdit.deal_remarks };
+        // Enumerated/date fields are only sent when the user actually picked a value.
+        ["funnel_stage", "sales_progress", "deal_status", "follow_up_date", "closing_date"].forEach((k) => { if (!fields[k]) delete fields[k]; });
+        body = JSON.stringify(fields);
+      }
       const saved = await request(`${isSaved ? "/contacts" : "/marketing-companies"}/${rowEdit.id}`, { method: "PATCH", body });
       const updated = isSaved ? mapSavedContact(saved) : saved;
       setRows((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
@@ -2985,6 +3197,7 @@ export function MarketingCompanies({ onNotice }) {
           <button className="secondary-button" onClick={normalizeEmails} disabled={busy}><RefreshCw size={13}/> Normalize emails</button>
           </>}
           <button className="secondary-button" onClick={exportSelectedCsv} disabled={!selectedRows.length}><FileDown size={13}/> Export CSV</button>
+          {contactSource === "marketing_companies" && <button className="primary-button" onClick={()=>setNewCompany({ company:"", contact_name:"", phone:"", email:"", category:"", segment:"", requirements:"", next_action:"", follow_up_date:"" })}><Plus size={14}/> Add company</button>}
           {multiSelect && <span className="contact-tag">Multi-select on</span>}
           <button className="primary-button" onClick={continueToConfig} disabled={!selectedRows.length} style={{marginLeft:"auto"}}>Continue ({selectedRows.length})</button>
         </div>
@@ -3020,13 +3233,22 @@ export function MarketingCompanies({ onNotice }) {
               {expandRow===row.id && <tr className="row-detail"><td colSpan={9}>
                 {rowEdit?.id===row.id ? (
                   <div className="row-edit-grid">
+                    <label>Company<input value={rowEdit.company} onChange={(e)=>setRowEdit({...rowEdit, company:e.target.value})} /></label>
                     <label>Contact name<input value={rowEdit.contact_name} onChange={(e)=>setRowEdit({...rowEdit, contact_name:e.target.value})} /></label>
                     {contactSource === "marketing_companies" ? <label>Email<input value={rowEdit.email} onChange={(e)=>setRowEdit({...rowEdit, email:e.target.value})} /></label> : <label>Email<input value={rowEdit.email} disabled title="Edit the email address in the Contacts tab" /></label>}
                     <label>Mobile<input value={rowEdit.phone} onChange={(e)=>setRowEdit({...rowEdit, phone:e.target.value})} /></label>
                     <label>Group/Category<input value={rowEdit.category} onChange={(e)=>setRowEdit({...rowEdit, category:e.target.value})} /></label>
                     {contactSource === "marketing_companies" && <>
-                    <label>Call status<input value={rowEdit.call_status} onChange={(e)=>setRowEdit({...rowEdit, call_status:e.target.value})} /></label>
-                    <label>Follow-up (YYYY-MM-DD)<input value={rowEdit.follow_up_date} onChange={(e)=>setRowEdit({...rowEdit, follow_up_date:e.target.value})} /></label>
+                    <label>Segment<input value={rowEdit.segment} onChange={(e)=>setRowEdit({...rowEdit, segment:e.target.value})} /></label>
+                    <label>Call status<select value={rowEdit.call_status} onChange={(e)=>setRowEdit({...rowEdit, call_status:e.target.value})}><option value="">(none)</option>{["not answered","invalid number","busy","switched off","not interested","call later","no requirement","details sent","reached","quotation sent","pending"].map((o)=><option key={o} value={o}>{o}</option>)}</select></label>
+                    <label>Follow-up (YYYY-MM-DD)<input type="date" value={rowEdit.follow_up_date} onChange={(e)=>setRowEdit({...rowEdit, follow_up_date:e.target.value})} /></label>
+                    <label>Next action<input value={rowEdit.next_action} onChange={(e)=>setRowEdit({...rowEdit, next_action:e.target.value})} /></label>
+                    <label>Funnel stage<select value={rowEdit.funnel_stage} onChange={(e)=>setRowEdit({...rowEdit, funnel_stage:e.target.value})}><option value="">(keep)</option>{["awareness","interest","decision","action"].map((o)=><option key={o} value={o}>{o}</option>)}</select></label>
+                    <label>Sales progress<select value={rowEdit.sales_progress} onChange={(e)=>setRowEdit({...rowEdit, sales_progress:e.target.value})}><option value="">(keep)</option>{["new","video_sent","catalog_sent","requirements_requested","rate_requested","quote_sent","material_sent","won","lost"].map((o)=><option key={o} value={o}>{o}</option>)}</select></label>
+                    <label>Deal status<select value={rowEdit.deal_status} onChange={(e)=>setRowEdit({...rowEdit, deal_status:e.target.value})}><option value="">(keep)</option>{["open","won","lost"].map((o)=><option key={o} value={o}>{o}</option>)}</select></label>
+                    <label>Deal value<input type="number" min="0" value={rowEdit.deal_value} onChange={(e)=>setRowEdit({...rowEdit, deal_value:e.target.value})} /></label>
+                    <label>Closing date<input type="date" value={rowEdit.closing_date} onChange={(e)=>setRowEdit({...rowEdit, closing_date:e.target.value})} /></label>
+                    <label className="wide">Deal remarks<input value={rowEdit.deal_remarks} onChange={(e)=>setRowEdit({...rowEdit, deal_remarks:e.target.value})} /></label>
                     </>}
                     <label className="wide">Requirements<textarea rows={2} value={rowEdit.requirements} onChange={(e)=>setRowEdit({...rowEdit, requirements:e.target.value})} /></label>
                     <div className="button-row"><button className="primary-button" onClick={saveRowEdit} disabled={busy}>{busy?"Saving...":"Save details"}</button><button className="secondary-button" onClick={()=>setRowEdit(null)}>Cancel</button></div>
@@ -3036,10 +3258,12 @@ export function MarketingCompanies({ onNotice }) {
                     <span><b>Requirements:</b> {row.requirements||"-"}</span>
                     <span><b>Next action:</b> {row.next_action||"-"}</span>
                     <span><b>Follow-up:</b> {row.follow_up_date||"-"} - <b>Progress:</b> {row.sales_progress||"-"} - <b>Stage:</b> {row.funnel_stage||"-"}</span>
+                    <span><b>Deal:</b> {row.deal_status||"-"} {row.deal_value ? fmtMoney(row.deal_value) : ""} {row.closing_date||""} - <b>Segment:</b> {row.segment||"-"}</span>
                     <span><b>Source:</b> {row.source_file||"-"} / {row.source_sheet||"-"} - <b>Updated:</b> {String(row.updated_at||"").slice(0,10)}</span>
-                    <button className="secondary-button" onClick={()=>setRowEdit({ id:row.id, contact_name:row.contact_name||"", email:row.email||"", phone:row.phone||"", category:row.category||"", call_status:row.call_status||"", requirements:row.requirements||"", follow_up_date:row.follow_up_date||"" })}><Edit2 size={13}/> Edit details</button>
+                    <button className="secondary-button" onClick={()=>startRowEdit(row)}><Edit2 size={13}/> Edit details</button>
                   </div>
                 )}
+                {contactSource === "marketing_companies" && <ContactActivity contactId={row.id} row={row} onNotice={onNotice} onChanged={loadActivity} />}
               </td></tr>}
               </React.Fragment>); })}
             {!visibleRows.length && <tr><td colSpan={9}><div className="empty-state"><Users size={22}/><p>No contacts for this channel. Try another filter or sync from GCS.</p></div></td></tr>}
@@ -3073,8 +3297,9 @@ export function MarketingCompanies({ onNotice }) {
                 {expandRow===row.id && <div className="row-detail-grid" onClick={(e)=>e.stopPropagation()}>
                   <span><b>Requirements:</b> {row.requirements||"-"}</span>
                   <span><b>Follow-up:</b> {row.follow_up_date||"-"}</span>
-                  <button className="secondary-button" onClick={()=>setRowEdit({ id:row.id, contact_name:row.contact_name||"", email:row.email||"", phone:row.phone||"", category:row.category||"", call_status:row.call_status||"", requirements:row.requirements||"", follow_up_date:row.follow_up_date||"" })}><Edit2 size={13}/> Edit</button>
+                  <button className="secondary-button" onClick={()=>startRowEdit(row)}><Edit2 size={13}/> Edit</button>
                 </div>}
+                {expandRow===row.id && contactSource === "marketing_companies" && <div onClick={(e)=>e.stopPropagation()}><ContactActivity contactId={row.id} row={row} onNotice={onNotice} onChanged={loadActivity} /></div>}
                 {rowEdit?.id===row.id && <div className="row-edit-grid" onClick={(e)=>e.stopPropagation()}>
                   <label>Email<input value={rowEdit.email} disabled={contactSource==="contacts"} title={contactSource==="contacts"?"Edit the email address in the Contacts tab":undefined} onChange={(e)=>setRowEdit({...rowEdit, email:e.target.value})} /></label>
                   <label>Mobile<input value={rowEdit.phone} onChange={(e)=>setRowEdit({...rowEdit, phone:e.target.value})} /></label>
@@ -3375,6 +3600,23 @@ export function MarketingCompanies({ onNotice }) {
           ? <div className="wa-preview"><div className="wa-bubble">{String(previewTemplate.body||"").split("\n").map((line, i) => <span key={i}>{line}<br /></span>)}</div></div>
           : <iframe srcDoc={previewTemplate.body} title="Template Preview" sandbox="allow-same-origin" style={{width:"100%",height:"420px",border:"1px solid #ddd",borderRadius:"8px",background:"white"}}/>}
       </div></div></div>)}
+      {newCompany && (<div className="modal-overlay" onClick={()=>setNewCompany(null)}><div className="modal-content template-editor-modal" onClick={(e)=>e.stopPropagation()}>
+        <div className="modal-header"><h2>Add company / contact</h2><button className="icon-button" onClick={()=>setNewCompany(null)} aria-label="Close"><X size={20}/></button></div>
+        <div className="modal-body">
+          <div className="form-row">
+            <label>Company (required)<input value={newCompany.company||""} onChange={(e)=>setNewCompany({...newCompany, company:e.target.value})} /></label>
+            <label>Contact name<input value={newCompany.contact_name||""} onChange={(e)=>setNewCompany({...newCompany, contact_name:e.target.value})} /></label>
+            <label>Phone<input value={newCompany.phone||""} onChange={(e)=>setNewCompany({...newCompany, phone:e.target.value})} /></label>
+            <label>Email<input value={newCompany.email||""} onChange={(e)=>setNewCompany({...newCompany, email:e.target.value})} /></label>
+            <label>Category<input value={newCompany.category||""} onChange={(e)=>setNewCompany({...newCompany, category:e.target.value})} /></label>
+            <label>Segment<input value={newCompany.segment||""} onChange={(e)=>setNewCompany({...newCompany, segment:e.target.value})} /></label>
+            <label>Next action<input value={newCompany.next_action||""} onChange={(e)=>setNewCompany({...newCompany, next_action:e.target.value})} /></label>
+            <label>Follow-up date<input type="date" value={newCompany.follow_up_date||""} onChange={(e)=>setNewCompany({...newCompany, follow_up_date:e.target.value})} /></label>
+          </div>
+          <label className="field"><span>Requirements</span><textarea rows={3} value={newCompany.requirements||""} onChange={(e)=>setNewCompany({...newCompany, requirements:e.target.value})} /></label>
+          <div className="button-row"><button className="primary-button" onClick={addCompany} disabled={busy}><Plus size={14}/> {busy?"Saving...":"Add company"}</button><button className="secondary-button" onClick={()=>setNewCompany(null)}>Cancel</button></div>
+        </div>
+      </div></div>)}
       {newTpl && (<div className="modal-overlay" onClick={()=>setNewTpl(null)}><div className="modal-content template-editor-modal" onClick={(e)=>e.stopPropagation()}>
         <div className="modal-header"><h2>Add New Template</h2><button className="icon-button" onClick={()=>setNewTpl(null)} aria-label="Close"><X size={20}/></button></div>
         <form className="modal-body" onSubmit={saveNewTemplate}>
@@ -4228,14 +4470,9 @@ export function FieldSalesTracker({ onNotice, user }) {
     try {
       const res = await request("/storypoints/run-weekly-forecast", {
         method: "POST",
-        body: JSON.stringify({
-          forecast_period: "Weekly Autonomous Run - Current Month",
-          target_tonnage_mt: 210.0,
-          forecasted_tonnage_mt: 185.0,
-          pipeline_value_inr: 29600000.0,
-        }),
+        body: JSON.stringify({}),
       });
-      setForecastData(res.forecast);
+      setForecastData(res.data || res.forecast || null);
       onNotice?.({
         type: "success",
         text: `Forecast executed autonomously & synced to GCS (${res.forecast?.gcs_synced_path}).`,
@@ -4991,7 +5228,7 @@ export function FieldSalesTracker({ onNotice, user }) {
 
             <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 14 }}>
               {[
-                { stage: "1. Lead Generated", color: "#0284c7", count: visits.filter((v) => (v.outcome || "").toLowerCase().includes("lead")).length || 3 },
+                { stage: "1. Lead Generated", color: "#0284c7", count: visits.filter((v) => (v.outcome || "").toLowerCase().includes("lead")).length },
                 { stage: "2. Sample Roll Trial", color: "#f59e0b", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("sample") || (v.notes || "").toLowerCase().includes("trial")).length || 2 },
                 { stage: "3. RFQ / Rate Finalization", color: "#8b5cf6", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("rfq") || (v.notes || "").toLowerCase().includes("rate")).length || 2 },
                 { stage: "4. Vendor Code Created", color: "#10b981", count: visits.filter((v) => (v.notes || "").toLowerCase().includes("vendor code")).length || 2 },
@@ -5440,23 +5677,23 @@ export function FieldSalesTracker({ onNotice, user }) {
               <div className="fst-forecast-kpi-card">
                 <span style={{ fontSize: 12, color: "#64748b" }}>Target Monthly Tonnage</span>
                 <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 4 }}>
-                  {forecastData?.target_tonnage_mt || 210} MT
+                  {(forecastData?.target_tonnage_mt || 0)} MT
                 </div>
-                <small style={{ color: "#64748b" }}>7-10 Tons/day plant output</small>
+                <small style={{ color: "#64748b" }}>From active sales goals</small>
               </div>
 
               <div className="fst-forecast-kpi-card">
                 <span style={{ fontSize: 12, color: "#64748b" }}>Forecasted Projected Tonnage</span>
                 <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 4 }}>
-                  {forecastData?.forecasted_tonnage_mt || 185} MT
+                  {(forecastData?.forecasted_tonnage_mt || 0)} MT
                 </div>
-                <small style={{ color: "#10b981" }}>88.1% Capacity Utilization</small>
+                <small style={{ color: "#10b981" }}>{forecastData?.pipeline_readiness_pct || 0}% of target from activity</small>
               </div>
 
               <div className="fst-forecast-kpi-card">
                 <span style={{ fontSize: 12, color: "#64748b" }}>Estimated Pipeline Value</span>
                 <div style={{ fontSize: 28, fontWeight: 700, color: "#10b981", marginTop: 4 }}>
-                  ₹{((forecastData?.pipeline_value_inr || 29600000) / 10000000).toFixed(2)} Cr
+                  ₹{((forecastData?.pipeline_value_inr || 0) / 10000000).toFixed(2)} Cr
                 </div>
                 <small style={{ color: "#64748b" }}>Weighted deal value</small>
               </div>
@@ -5464,9 +5701,9 @@ export function FieldSalesTracker({ onNotice, user }) {
               <div className="fst-forecast-kpi-card">
                 <span style={{ fontSize: 12, color: "#64748b" }}>Pipeline Readiness Index</span>
                 <div style={{ fontSize: 28, fontWeight: 700, color: "#f59e0b", marginTop: 4 }}>
-                  {forecastData?.readiness_score_pct || 88.1}%
+                  {forecastData?.readiness_score_pct || 0}%
                 </div>
-                <small style={{ color: "#f59e0b" }}>High readiness score</small>
+                <small style={{ color: "#f59e0b" }}>Derived from real goals and activity</small>
               </div>
             </div>
 
@@ -5535,18 +5772,18 @@ export function FieldSalesTracker({ onNotice, user }) {
             <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 16, marginBottom: 24 }}>
               <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Total Field Visits</span>
-                <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 6 }}>{visits.length || 4}</div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0f172a", marginTop: 6 }}>{visits.length}</div>
                 <small style={{ color: "#10b981" }}>Across Supa &amp; Ranjangaon MIDC</small>
               </div>
               <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Active Performance Goals</span>
-                <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 6 }}>{goals.length || 5}</div>
+                <div style={{ fontSize: 28, fontWeight: 700, color: "#0284c7", marginTop: 6 }}>{goals.length}</div>
                 <small style={{ color: "#64748b" }}>Monthly volume &amp; visit targets</small>
               </div>
               <div style={{ background: "#ffffff", padding: 20, borderRadius: 12, border: "1px solid #e2e8f0" }}>
                 <span style={{ fontSize: 12, color: "#64748b" }}>Pending Follow-ups</span>
                 <div style={{ fontSize: 28, fontWeight: 700, color: "#f59e0b", marginTop: 6 }}>
-                  {visits.filter((v) => v.follow_up_date).length || 3}
+                  {visits.filter((v) => v.follow_up_date && v.status !== "closed").length}
                 </div>
                 <small style={{ color: "#f59e0b" }}>Quotations &amp; trial evaluations</small>
               </div>

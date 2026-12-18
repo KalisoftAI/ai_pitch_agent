@@ -497,6 +497,49 @@ def seed_default_goals(
     return {"ok": True, "created": created, "existing": existing, "total": len(DEFAULT_EXECUTIVE_GOALS)}
 
 
+@router.post("/goals/{goal_id}/refresh")
+def refresh_goal(
+    goal_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Recompute a goal's current value from real activity records."""
+    from ..sales_activity import goal_progress_from_activity, invalidate_summary_cache
+
+    goal = db.get(SalesGoal, goal_id)
+    if goal is None or (goal.user_id != user.id and not is_admin_user(user)):
+        raise HTTPException(status_code=404, detail="Goal not found")
+    goal.current_value = goal_progress_from_activity(db, user.id, goal)
+    target = float(goal.target_value or 0)
+    if target > 0 and goal.current_value >= target:
+        goal.status = "achieved"
+    goal.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(goal)
+    invalidate_summary_cache()
+    return _goal_out(goal)
+
+
+@router.post("/goals/refresh-all")
+def refresh_all_goals(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Refresh every goal of this user from real activity records."""
+    from ..sales_activity import goal_progress_from_activity, invalidate_summary_cache
+
+    goals = db.query(SalesGoal).filter(SalesGoal.user_id == user.id).all()
+    for goal in goals:
+        goal.current_value = goal_progress_from_activity(db, user.id, goal)
+        target = float(goal.target_value or 0)
+        if target > 0 and goal.current_value >= target:
+            goal.status = "achieved"
+        goal.updated_at = datetime.now(timezone.utc)
+    db.commit()
+    invalidate_summary_cache()
+    return {"ok": True, "refreshed": len(goals)}
+
+
 @router.get("/goals/{goal_id}")
 def get_goal(
     goal_id: int,

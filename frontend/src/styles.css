@@ -3360,6 +3360,26 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
   .wx-modal { width:min(96vw,560px) !important; }
   .wx-modal .wx-form-grid { grid-template-columns:1fr; }
 }
+/* ---- Contact activity panel (existing Contacts expandable detail) ---- */
+.wx-activity-panel { margin-top:12px; padding-top:12px; border-top:1px solid var(--line, #e2e8f0); }
+.wx-activity-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.wx-activity-head b { font-size:13px; }
+.wx-activity-list { display:grid; gap:6px; max-height:220px; overflow:auto; margin-bottom:12px; }
+.wx-activity-item { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 10px; border:1px solid var(--line, #e2e8f0); border-radius:8px; font-size:12px; }
+.wx-activity-detail { flex:1 1 100%; color:#64748b; word-break:break-word; }
+.wx-activity-forms { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+.wx-activity-form { border:1px solid var(--line, #e2e8f0); border-radius:10px; padding:12px; }
+.wx-activity-form > b { display:block; font-size:13px; margin-bottom:10px; }
+.wx-activity-form .row-edit-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; }
+.wx-activity-form label { display:grid; gap:4px; font-size:11px; color:#64748b; }
+.wx-activity-form label.wide { grid-column:1 / -1; }
+.wx-activity-form input, .wx-activity-form select { min-height:40px; padding:8px 10px; border:1px solid var(--line, #e2e8f0); border-radius:8px; font-size:13px; }
+.wx-activity-form .button-row { margin-top:10px; flex-wrap:wrap; }
+@media (max-width: 560px) {
+  .wx-activity-forms { grid-template-columns:1fr; }
+  .wx-activity-form .row-edit-grid { grid-template-columns:1fr; }
+  .wx-activity-form .button-row .primary-button, .wx-activity-form .button-row .secondary-button { flex:1 1 100%; min-height:44px; }
+}
 @media (max-width: 420px) {
   .wx-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .wx-actions .primary-button, .wx-actions .secondary-button { flex:1 1 100%; }

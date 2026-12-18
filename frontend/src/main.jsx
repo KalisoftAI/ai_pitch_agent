@@ -47,9 +47,14 @@ function App() {
 
   useEffect(() => {
     const navigate = (event) => {
-      if (["marketing", "marketing-data", "contacts", "outreach", "graph-review"].includes(event.detail)) {
-        setTab(event.detail);
+      // "marketing" is the legacy funnel/due-follow-up deep-link target. It has
+      // no renderer of its own: route it to Outreach, whose MarketingCompanies
+      // screen reads the sessionStorage handoff keys and shows the contacts step.
+      const target = event.detail === "marketing" ? "outreach" : event.detail;
+      if (["marketing-data", "contacts", "outreach", "graph-review"].includes(target)) {
+        setTab(target);
         setMobileNav(false);
+        if (event.detail === "marketing") window.dispatchEvent(new CustomEvent("sales:marketing-filter"));
       }
     };
     window.addEventListener("sales:navigate", navigate);

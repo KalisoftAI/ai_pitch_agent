@@ -283,6 +283,7 @@ class WhatsAppMessageOut(BaseModel):
     message: str
     status: str
     created_at: datetime
+    sent_at: Optional[datetime] = None
 
 
 # ---------- Message templates ----------
@@ -672,8 +673,10 @@ class MarketingCompanyOut(BaseModel):
 
     id: int
     company: str = ""
+    company_key: str = ""
     contact_name: str = ""
     phone: str = ""
+    phone_key: str = ""
     email: str = ""
     category: str = ""
     call_status: str = ""
@@ -682,6 +685,17 @@ class MarketingCompanyOut(BaseModel):
     sales_progress: str = "new"
     next_action: str = ""
     follow_up_date: str = ""
+    follow_up_completed_at: str = ""
+    deal_status: str = ""
+    deal_value: float = 0.0
+    closing_date: str = ""
+    deal_remarks: str = ""
+    segment: str = ""
+    marketing_approved: bool = False
+    source_reference: str = ""
+    last_channel: str = ""
+    last_status: str = ""
+    last_activity_at: Optional[datetime] = None
     source_sheet: str = ""
     source_file: str = ""
     source_row: int = 0
@@ -697,6 +711,7 @@ class MarketingCompanyCreate(BaseModel):
     category: str = ""
     call_status: str = ""
     requirements: str = ""
+    segment: str = ""
     funnel_stage: str = "awareness"
     sales_progress: str = "new"
     next_action: str = ""
@@ -704,16 +719,23 @@ class MarketingCompanyCreate(BaseModel):
 
 
 class MarketingCompanyUpdate(BaseModel):
+    company: Optional[str] = None
     contact_name: Optional[str] = None
     phone: Optional[str] = None
     email: Optional[str] = None
     category: Optional[str] = None
     call_status: Optional[str] = None
     requirements: Optional[str] = None
+    segment: Optional[str] = None
     funnel_stage: Optional[str] = None
     sales_progress: Optional[str] = None
     next_action: Optional[str] = None
     follow_up_date: Optional[str] = None
+    follow_up_completed_at: Optional[str] = None
+    deal_status: Optional[str] = None
+    deal_value: Optional[float] = None
+    closing_date: Optional[str] = None
+    deal_remarks: Optional[str] = None
 
 
 class MarketingImportResult(BaseModel):
@@ -721,5 +743,8 @@ class MarketingImportResult(BaseModel):
     imported: int = 0
     updated: int = 0
     skipped: int = 0
+    duplicates: int = 0
+    duplicate_phones: int = 0
     source: str = ""
     sheets: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)

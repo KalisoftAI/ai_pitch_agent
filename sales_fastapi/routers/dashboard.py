@@ -32,14 +32,17 @@ from ..models import (
     EmailConnection,
     ErpDispatch,
     Feedback,
+    JourneyEvent,
     LinkedInProfile,
     RedditPost,
+    SalesGoal,
     SyncRun,
     TeamMessage,
     User,
     VoiceTranscript,
     WhatsAppMessage,
 )
+from ..sales_activity import sales_activity_summary
 from ..security import get_current_user
 from ..tally_sync import tally_stats
 
@@ -379,44 +382,42 @@ def dashboard_summary(
             "route": "/field"
         })
 
-    # Unified Field Operations Hub (Combining Field Desk + Field Tracker)
+    # Unified Field Operations Hub - derived from real visits, goals and
+    # milestone events (no hardcoded milestone counts or narrative strings).
+    visit_rows = db.query(CompanyVisit).filter(CompanyVisit.user_id == user.id).limit(20000).all()
+    goal_rows = db.query(SalesGoal).filter(SalesGoal.user_id == user.id).all()
+    milestone_rows = (
+        db.query(JourneyEvent)
+        .filter(JourneyEvent.user_id == user.id, JourneyEvent.activity_type == "milestone")
+        .limit(200)
+        .all()
+    )
+    executives = sorted({(v.sales_person or "").strip() for v in visit_rows if (v.sales_person or "").strip()})
     field_hub = {
         "summary": {
-            "total_historical_visits": 4000 + field_block.get("visits", 0),
-            "strategic_head": "Vishal Sir (~4,000 Milestone Visits Achieved)",
-            "active_field_executives": ["Chandrakant Gadekar (Chakan/Sambhajinagar)", "Vikas Kumbharkar (Ranjangaon/Supa)"],
-            "operations_lead": "Pooja (ERP-V1 Completion & GCS Sync)",
+            "total_historical_visits": len(visit_rows),
+            "milestones_achieved": len(milestone_rows),
+            "active_field_executives": executives,
+            "active_goals": len(goal_rows),
             "this_month_visits": field_block.get("this_month", 0),
             "pending_followups": field_block.get("pending_followups", 0),
         },
         "tracker_kpi": field_block,
         "executive_story_points": [
             {
-                "executive": "Pooja",
-                "role": "ERP-V1 & Sales Ops Lead",
-                "status": "In Progress (Reconciling ERP-V1 & 8.7k Marketing Directory)",
-                "next_milestone": "Automate GCS sales integration delta stream"
-            },
-            {
-                "executive": "Vishal Sir",
-                "role": "Strategic Sales Head",
-                "status": "Completed (~4,000 Industrial Plant Visits Milestone)",
-                "next_milestone": "Expand auto-cluster re-order pipeline across Pune & MIDC"
-            },
-            {
-                "executive": "Chandrakant Gadekar",
-                "role": "Senior Field Sales Executive",
-                "status": "Active (Chakan, Talegaon & Sambhajinagar Corridors)",
-                "next_milestone": "Deliver sample rolls and ISO VCI certifications"
-            },
-            {
-                "executive": "Vikas Kumbharkar",
-                "role": "Senior Field Sales Executive",
-                "status": "Active (Ranjangaon IndoSpace & Supa Industrial Zone)",
-                "next_milestone": "Follow up on heavy-duty tarpaulins & stretch wrapping POs"
+                "executive": person,
+                "visits": len([v for v in visit_rows if (v.sales_person or "").strip() == person]),
+                "goals": len([g for g in goal_rows if (g.sales_person or "").strip() == person]),
+                "milestones": len(
+                    [m for m in milestone_rows if person.lower() in (m.executive or "").lower()]
+                ),
             }
-        ]
+            for person in executives
+        ],
     }
+
+    # Single cached aggregation of real sales activity (no demo analytics).
+    sales_activity = sales_activity_summary(db, user.id, days=30)
 
     gcp = _gcp_services()
     return {
@@ -439,6 +440,7 @@ def dashboard_summary(
         "instore": instore_block,
         "field": field_block,
         "field_hub": field_hub,
+        "sales_activity": sales_activity,
         "critical_chat_notifications": critical_chat_notifications,
         "recommendations": _recommendations(
             db, erp_block, social_block, voice_block, tally_block, instore_block, field_block

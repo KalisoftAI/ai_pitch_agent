@@ -950,6 +950,34 @@ def _resolve_email_connection(
     )
 
 
+def _mirror_campaign_activity(user_id: int, campaign: Campaign, messages: list) -> None:
+    """Mirror real per-recipient send results into the shared activity index."""
+    from ..sales_activity import track_activity_safe
+
+    for message in messages:
+        if campaign.channel not in {"whatsapp", "wechat", "email"}:
+            continue
+        phone = str(message.to_address or "")
+        digits = re.sub(r"\D", "", phone)[-10:]
+        track_activity_safe(
+            user_id=user_id,
+            activity_type="whatsapp" if campaign.channel in {"whatsapp", "wechat"} else "email",
+            event="campaign_message",
+            channel=campaign.channel,
+            outcome=str(message.status or "pending"),
+            detail=str(message.error or "")[:500],
+            source_ref=f"campaign_message:{message.id}",
+            meta={
+                "phone": phone,
+                "phone_key": digits,
+                "campaign_id": campaign.id,
+                "message_id": str(message.provider_id or ""),
+                "contact_name": message.contact_name or "",
+            },
+            stage="interest",
+        )
+
+
 @router.post("/{campaign_id}/send", response_model=CampaignSendResult)
 def send_campaign(
     campaign_id: int,
@@ -1051,6 +1079,7 @@ def send_campaign(
             failed += 1
 
     db.commit()  # persist per-message statuses before recomputing rollup counts
+    _mirror_campaign_activity(user.id, campaign, messages)
 
     campaign.sent_count = (
         db.query(CampaignMessage)

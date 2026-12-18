@@ -33,7 +33,6 @@ from ..models import (
 from ..pipeline_templates import CATALOGUE_LINK, PROFILE_LINK
 from ..security import get_current_user, require_admin
 from ..wechaty import WechatyGateway, verify_webhook_signature
-from ..whatsapp_integration import BAILEYS, BaileysGateway, get_selected_integration
 from ..whatsapp_flow import (
     DAILY_HARD_CAP,
     DEFAULT_POST_LINKS,
@@ -42,12 +41,11 @@ from ..whatsapp_flow import (
     build_whatsapp_dashboard_graph,
     consume_daily_quota,
     get_daily_quota,
-    load_flow_json,
-    load_gcs_contacts_workbook_bytes,
     prepare_weekly_batch,
     primary_wa_phone,
     sync_sample_templates_to_db,
 )
+from ..whatsapp_integration import BAILEYS, BaileysGateway, get_selected_integration
 
 router = APIRouter(prefix="/outreach-whatsapp", tags=["outreach-whatsapp"])
 
@@ -388,7 +386,11 @@ def _render_context(
 
 
 def _segment_for(contact: MarketingCompany) -> str:
-    text = f"{contact.requirements or ''} {contact.call_status or ''} {contact.notes or ''}".lower()
+    # MarketingCompany has no notes column; only real fields feed the segment.
+    text = (
+        f"{contact.requirements or ''} {contact.call_status or ''} "
+        f"{contact.category or ''} {contact.next_action or ''}"
+    ).lower()
     if "urgent" in text or "quote" in text or "rate" in text:
         return "hot"
     if "not answered" in text or "busy" in text or "call later" in text:
@@ -1100,6 +1102,8 @@ def send_campaign(
     campaign.sent_at = _now()
     _refresh_campaign(db, campaign.id)
     db.commit()
+    for message in messages:
+        _mirror_outreach_activity(message)
     log_event(
         db,
         action="outreach.whatsapp.campaign_send",
@@ -1111,6 +1115,32 @@ def send_campaign(
         commit=True,
     )
     return {**_campaign_out(campaign), "sent": sent, "failed": failed}
+
+
+def _mirror_outreach_activity(message: OutreachWhatsAppMessage, status: str = "", detail: str = "") -> None:
+    """Mirror a REAL outreach WhatsApp status into the shared activity index."""
+    from ..sales_activity import track_activity_safe
+
+    phone = str(message.phone or "")
+    digits = re.sub(r"\D", "", phone)[-10:]
+    track_activity_safe(
+        user_id=message.user_id,
+        activity_type="whatsapp",
+        event="outreach_whatsapp_message",
+        channel="whatsapp",
+        outcome=str(status or message.status or "pending"),
+        detail=str(detail or message.error or "")[:500],
+        source_ref=f"outreach_message:{message.id}",
+        meta={
+            "phone": phone,
+            "phone_key": digits,
+            "campaign_id": message.campaign_id,
+            "message_id": str(message.provider_id or ""),
+            "contact_name": message.name or "",
+            "company": message.company or "",
+        },
+        stage="interest",
+    )
 
 
 @router.post("/webhook")
@@ -1143,6 +1173,9 @@ async def engagement_webhook(request: Request, db: Session = Depends(get_db)):
         meta=payload.meta,
     )
     db.commit()
+    # Only real provider events advance the activity status - never synthesised.
+    if payload.status in {"sent", "delivered", "read", "failed"}:
+        _mirror_outreach_activity(message, payload.status)
     return {"ok": True, "created": created, "message_id": message.id}
 
 

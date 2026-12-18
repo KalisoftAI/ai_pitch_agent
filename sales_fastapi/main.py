@@ -38,6 +38,7 @@ from .routers import (
     outreach_forms_router,
     outreach_whatsapp_router,
     public_links_router,
+    sales_activity_router,
     sales_ops_router,
     sales_router,
     scheduler_router,
@@ -100,6 +101,7 @@ app.include_router(customer_engagement_router, prefix=api_prefix)
 app.include_router(email_router, prefix=api_prefix)
 app.include_router(erp_router, prefix=api_prefix)
 app.include_router(sales_router, prefix=api_prefix)
+app.include_router(sales_activity_router, prefix=api_prefix)
 app.include_router(catalog_router, prefix=api_prefix)
 app.include_router(social_router, prefix=api_prefix)
 app.include_router(storypoints_router, prefix=api_prefix)

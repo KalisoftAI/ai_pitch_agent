@@ -10,6 +10,7 @@ the workspace can filter, edit requirements and re-import without touching the
 from __future__ import annotations
 
 import csv
+import itertools
 import json
 import re
 import time
@@ -35,6 +36,7 @@ from ..contact_validation import normalize_email, valid_email, valid_phone
 from ..database import get_db
 from ..governance.audit import log_event
 from ..models import Campaign, CampaignMessage, IntegrationSetting, MarketingCompany, User
+from ..sales_activity import apply_call_log, invalidate_summary_cache
 from ..schemas import (
     MarketingCompanyCreate,
     MarketingCompanyOut,
@@ -47,8 +49,28 @@ from ..services import AppDataStore, GCSStorage
 router = APIRouter(prefix="/marketing-companies", tags=["marketing"])
 
 DEFAULT_BUCKET = "kalika_enterprises"
-DEFAULT_PATH = "sales-contacts/marketing_list_kalika (1).xlsx"
+DEFAULT_PATH = "sales-contacts/marketing_list_kalika-17-12-26.xlsx"
 DEFAULT_CUSTOMERS_PATH = "sales-contacts/customers.csv"
+
+# Canonical call-status values. The workbook stores 30+ free-text spellings;
+# normalising at import keeps filters, stats and dashboards consistent.
+CALL_STATUS_CANONICAL = (
+    ("not answered", ("not answered", "not answer", "call not received", "no answer", "not recieved")),
+    ("invalid number", ("invalid number", "invalid no", "invalid", "wrong number", "wrong no")),
+    ("busy", ("busy now", "busy", "busy later")),
+    ("switched off", ("switched off", "switch off", "switchoff", "switched of")),
+    ("not interested", ("not interested", "not intrested", "no interest")),
+    ("call later", ("call later", "call afterwards", "call after", "call back")),
+    ("no requirement", ("no requirement", "no requirements", "no rerequirement", "no reuirements", "no req", "no requirment")),
+    ("details sent", ("details sent", "details send", "mail and company profile sent", "company profile sent")),
+    ("reached", ("reached", "answered", "connected", "done", "positive", "converted")),
+    ("quotation sent", ("quotation sent", "quote sent", "rate sent")),
+    ("pending", ("pending", "new", "n/a", "na")),
+)
+
+# Columns that only the workbook may refresh. Manual edits, call history, sales
+# stages, follow-ups and deal information are never touched by an import.
+SOURCE_REFRESH_FIELDS = ("phone", "phone_key", "email", "category", "call_status", "requirements", "contact_name")
 
 _contacts_cache: tuple[float, list[dict[str, Any]]] | None = None
 _CONTACTS_CACHE_TTL = 60
@@ -76,13 +98,57 @@ SALES_PROGRESS = (
     "rate_requested",
     "quote_sent",
     "material_sent",
+    "won",
+    "lost",
 )
+
+# Legacy free-text values that still appear in older rows; accept them on PATCH
+# so existing client data is never rejected.
+LEGACY_SALES_PROGRESS = ("contacted", "interested", "quoted", "negotiating")
 
 
 # ----------------------------------------------------------------- helpers
 def _normalise_company_key(value: str) -> str:
-    clean = re.sub(r"\s+", " ", (value or "").strip())
-    return clean.lower()
+    """Stable per-user match key derived from the company name."""
+    clean = re.sub(r"\s+", " ", (value or "").strip()).lower()
+    clean = re.sub(r"[^a-z0-9 ]+", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+    # Legal-form suffixes differ between sheets for the same account.
+    clean = re.sub(r"\b(pvt|private|ltd|limited|llp|inc|co|company)\b", " ", clean)
+    return re.sub(r"\s+", " ", clean).strip()[:255]
+
+
+def _normalise_phone(value: Any) -> tuple[str, str]:
+    """Return (display digits, 10-digit match key) for a workbook phone cell.
+
+    Workbook cells hold Excel floats, multiple numbers, ``#ERROR!`` and
+    space/hyphen separated Indian numbers. Only the first usable number is kept
+    so a row never inherits another company's phone.
+    """
+    text = _cell(value)
+    if not text or text.startswith("#"):
+        return "", ""
+    first = re.split(r"[,;|\n]| {2,}", text.strip())[0]
+    digits = re.sub(r"\D", "", first)
+    if digits.startswith("00"):
+        digits = digits[2:]
+    if len(digits) < 8:
+        return "", ""
+    key = digits[-10:] if len(digits) >= 10 else ""
+    return digits[:30], key
+
+
+def _normalise_call_status(value: Any) -> str:
+    text = re.sub(r"\s+", " ", _cell(value).lower()).strip()
+    if not text:
+        return ""
+    for canonical, aliases in CALL_STATUS_CANONICAL:
+        if text in aliases:
+            return canonical
+    for canonical, aliases in CALL_STATUS_CANONICAL:
+        if any(alias in text for alias in aliases if len(alias) > 5):
+            return canonical
+    return text[:255]
 
 
 def _cell(value: Any) -> str:
@@ -130,8 +196,14 @@ def _parse_workbook(raw: bytes) -> list[dict[str, Any]]:
         ("south-region", _map_south_region),
         ("international contacts", _map_international_contacts),
         ("sheet1", _map_sheet1),
+        # Sheets that were previously skipped in the 13-sheet workbook.
+        ("follow_up list", _map_follow_up_list),
+        ("follow_up_list", _map_follow_up_list),
+        ("dec enquiries", _map_dec_enquiries),
+        ("details sent", _map_details_sent),
     )
     seen_sheets: set[str] = set()
+    headerless = {"dec enquiries", "details sent", "follow_up list"}
     for sheet_key, mapper in mappers:
         sheet_name = sheet_map.get(sheet_key) or sheet_map_stripped.get(sheet_key.strip())
         if not sheet_name or sheet_name in seen_sheets:
@@ -143,8 +215,10 @@ def _parse_workbook(raw: bytes) -> list[dict[str, Any]]:
             header_row = next(row_iter)
         except StopIteration:
             continue
-        headers = [_cell(value).lower() for value in header_row]
-        for index, row in enumerate(row_iter, start=2):
+        is_headerless = sheet_name.strip().lower() in headerless
+        headers = [] if is_headerless else [_cell(value).lower() for value in header_row]
+        rows = itertools.chain([header_row], row_iter) if is_headerless else row_iter
+        for index, row in enumerate(rows, start=1 if is_headerless else 2):
             record = mapper(headers, row)
             if not record:
                 continue
@@ -154,6 +228,60 @@ def _parse_workbook(raw: bytes) -> list[dict[str, Any]]:
 
     workbook.close()
     return out
+
+
+def _parse_call_log(raw: bytes) -> list[dict[str, Any]]:
+    """Parse ``Sheet3`` (daily calling log) - real aggregate counts, not contacts.
+
+    Columns: Date, Calls, Call answered, Requirements and details sent,
+    Quotation sent. Rows for days with no recorded calls are ignored.
+    """
+    from openpyxl import load_workbook
+
+    workbook = load_workbook(filename=BytesIO(raw), read_only=True, data_only=True)
+    name = next((n for n in workbook.sheetnames if n.strip().lower() == "sheet3"), None)
+    if not name:
+        workbook.close()
+        return []
+
+    def number(value: Any) -> int:
+        text = _cell(value).lower().replace("calls", "").strip()
+        try:
+            return int(float(text))
+        except (TypeError, ValueError):
+            return 0
+
+    def day(value: Any) -> str:
+        text = _cell(value)
+        if not text:
+            return ""
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%d/%m/%Y", "%d/%m /%Y"):
+            try:
+                return datetime.strptime(re.sub(r"\s+", " ", text), fmt).date().isoformat()
+            except ValueError:
+                continue
+        return ""
+
+    rows: list[dict[str, Any]] = []
+    sheet = workbook[name]
+    for index, row in enumerate(sheet.iter_rows(values_only=True), start=1):
+        if index == 1:
+            continue  # header
+        calls = number(_safe(row, 1))
+        if not calls or not _safe(row, 0):
+            continue
+        rows.append(
+            {
+                "date": day(_safe(row, 0)) or "",
+                "calls": calls,
+                "answered": number(_safe(row, 2)),
+                "requirements_sent": number(_safe(row, 3)),
+                "quotations_sent": number(_safe(row, 4)),
+                "source_row": index,
+            }
+        )
+    workbook.close()
+    return rows
 
 
 def _parse_customers_csv(raw: bytes) -> list[dict[str, Any]]:
@@ -221,8 +349,8 @@ def _map_main_list(headers: list[str], row: tuple) -> dict[str, Any] | None:
         return None
     return {
         "company": name,
-        "contact_name": _cell(_safe(row, _index(headers, "contact", "purchase_dept_contact"))),
-        "phone": _cell(_safe(row, _index(headers, "contact", "purchase_dept_contact"))),
+        "contact_name": _cell(_safe(row, _index(headers, "purchase_dept_contact", "contact person"))),
+        "phone": _cell(_safe(row, _index(headers, "contact", "purchase_dept_contact", "contact no.", "phone"))),
         "email": _cell(_safe(row, _index(headers, "email", "purchase_dept_email"))),
         "category": _cell(_safe(row, _index(headers, "category"))),
         "call_status": _cell(_safe(row, _index(headers, "call status", "call status "))),
@@ -330,6 +458,86 @@ def _map_international_contacts(headers: list[str], row: tuple) -> dict[str, Any
     }
 
 
+def _map_follow_up_list(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    """``Follow_up list`` has no real header row and two differently shaped blocks.
+
+    Block A (mail-list callbacks): company, phone, email, address, ...,
+    industry/requirements at 5, notes at 7, call status at 12.
+    Block B (Vishal Sir list, from row 8): GSTIN at 0, company at 1, address at
+    2, phone at 3, call status / next action at 5.
+    """
+    first = _cell(_safe(row, 0))
+    if re.fullmatch(r"[0-9A-Z]{12,}", first):
+        company = _cell(_safe(row, 1))
+        if not company or company.lower().startswith("call status"):
+            return None
+        status = _cell(_safe(row, 5))
+        return {
+            "company": company,
+            "contact_name": "",
+            "phone": _cell(_safe(row, 3)),
+            "email": "",
+            "category": "Follow-up",
+            "call_status": status,
+            "requirements": _cell(_safe(row, 2)),
+            "next_action": status,
+        }
+    company = first
+    if not company or company.lower().startswith("call status"):
+        return None
+    status = _cell(_safe(row, 12)) or _cell(_safe(row, 6))
+    req = " | ".join(p for p in (_cell(_safe(row, 5)), _cell(_safe(row, 7))) if p)
+    return {
+        "company": company,
+        "contact_name": "",
+        "phone": _cell(_safe(row, 1)),
+        "email": _cell(_safe(row, 2)),
+        "category": "Follow-up",
+        "call_status": status,
+        "requirements": req or _cell(_safe(row, 3)),
+        "next_action": _cell(_safe(row, 8)) or status,
+    }
+
+
+def _map_dec_enquiries(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    """``dec enquiries`` is a headerless Instagram/WhatsApp enquiry log."""
+    company = _cell(_safe(row, 0))
+    if not company or company.lower().startswith("pune tarkari"):
+        return None
+    phone = _cell(_safe(row, 1))
+    location = _cell(_safe(row, 2))
+    requirement = " | ".join(p for p in (_cell(_safe(row, 3)), _cell(_safe(row, 4))) if p)
+    if not company.strip() and not phone:
+        return None
+    return {
+        "company": company.strip() or f"Enquiry {phone}",
+        "contact_name": "",
+        "phone": phone,
+        "email": "",
+        "category": "Dec enquiry",
+        "call_status": "",
+        "requirements": " | ".join(p for p in (location, requirement) if p),
+    }
+
+
+def _map_details_sent(headers: list[str], row: tuple) -> dict[str, Any] | None:
+    """``details sent`` is a headerless dispatch log (sr, company, contact, phone)."""
+    company = _cell(_safe(row, 1))
+    if not company or company.lower().startswith("purchase_manager"):
+        return None
+    status = _cell(_safe(row, 7))
+    requirement = " | ".join(p for p in (_cell(_safe(row, 8)), _cell(_safe(row, 9))) if p)
+    return {
+        "company": company,
+        "contact_name": _cell(_safe(row, 2)),
+        "phone": _cell(_safe(row, 3)),
+        "email": _cell(_safe(row, 4)) if "@" in _cell(_safe(row, 4)) else "",
+        "category": "Details sent",
+        "call_status": status or "details sent",
+        "requirements": requirement,
+    }
+
+
 def _upsert_rows(
     db: Session,
     user_id: int,
@@ -337,20 +545,28 @@ def _upsert_rows(
     *,
     refresh_source_values: bool = False,
     source_file: str = "",
-) -> tuple[int, int, int]:
-    """Insert or update rows keyed by (user_id, company_key).
+) -> tuple[int, int, int, int, int]:
+    """Safe upsert of workbook rows into the existing marketing_companies table.
 
-    Rows that appear multiple times in the same workbook collapse into one
-    company row; empty fields are filled in from later rows.
-    Returns ``(imported, updated, skipped)`` counts.
+    Matching order: ``(user_id, company_key)`` then a normalised-phone fallback
+    (``phone_key``). Rows repeated across sheets collapse into one company. Only
+    source-owned contact fields may change, and only when blank unless the caller
+    explicitly opts into ``refresh_source_values``. Funnel stage, sales progress,
+    follow-ups, deal data and activity history are never overwritten.
+
+    Returns ``(imported, updated, skipped, duplicates, duplicate_phones)``.
     """
-    imported = updated = skipped = 0
+    imported = updated = skipped = duplicates = duplicate_phones = 0
 
-    # Load every existing row for this user in a single query instead of one
-    # SELECT per company. Large marketing workbooks otherwise spend most of the
-    # request budget on round trips and hit the Cloud Run timeout.
+    # One query instead of a SELECT per company (large workbooks otherwise hit
+    # the Cloud Run request timeout).
     existing_rows = db.query(MarketingCompany).filter(MarketingCompany.user_id == user_id).all()
     by_key: dict[str, MarketingCompany] = {row.company_key: row for row in existing_rows}
+    by_phone: dict[str, MarketingCompany] = {
+        row.phone_key: row for row in existing_rows if row.phone_key
+    }
+    in_file_by_phone: dict[str, MarketingCompany] = {}
+    seen_keys: set[str] = set()
     pending: set[str] = set()
 
     limits = {
@@ -366,60 +582,75 @@ def _upsert_rows(
 
     for row in rows:
         company = _clip(row.get("company"), 255)
-        if not company:
+        company_key = _normalise_company_key(company)
+        if not company or not company_key:
             skipped += 1
             continue
-        company_key = _normalise_company_key(company)[:255]
+
+        phone, phone_key = _normalise_phone(row.get("phone"))
+        email = normalize_email(_clip(row.get("email"), 320))[:320]
+        call_status = _normalise_call_status(row.get("call_status"))
+        values = {
+            "contact_name": _clip(row.get("contact_name"), 255),
+            "phone": phone[: limits["phone"]],
+            "phone_key": phone_key,
+            "email": email,
+            "category": _clip(row.get("category"), 255),
+            "call_status": call_status[: limits["call_status"]],
+            "requirements": _clip(row.get("requirements"), limits["requirements"]),
+        }
 
         target = by_key.get(company_key)
+        if target is None and phone_key:
+            # Fallback 1: same phone already in the database under another name.
+            target = by_phone.get(phone_key) or in_file_by_phone.get(phone_key)
+            if target is not None:
+                duplicate_phones += 1
+                by_key[company_key] = target
+        if target is not None and company_key in seen_keys:
+            duplicates += 1
+        seen_keys.add(company_key)
+
         if target is None:
             target = MarketingCompany(
                 user_id=user_id,
                 company=company,
                 company_key=company_key,
-                contact_name=_clip(row.get("contact_name"), 255),
-                phone=_clip(row.get("phone"), 255),
-                email=normalize_email(_clip(row.get("email"), 320))[:320],
-                category=_clip(row.get("category"), 255),
-                call_status=_clip(row.get("call_status"), 255),
-                requirements=row.get("requirements") or "",
                 funnel_stage="awareness",
                 sales_progress="new",
+                next_action=_clip(row.get("next_action"), limits["next_action"]),
                 source_sheet=_clip(row.get("source_sheet"), 255),
                 source_file=_clip(source_file or row.get("source_file"), 255),
                 source_row=int(row.get("source_row") or 0),
+                **values,
             )
             db.add(target)
             by_key[company_key] = target
             pending.add(company_key)
+            if phone_key:
+                by_phone[phone_key] = target
+                in_file_by_phone[phone_key] = target
             imported += 1
             continue
 
+        if phone_key:
+            in_file_by_phone.setdefault(phone_key, target)
+            by_phone.setdefault(phone_key, target)
+
         changed = False
-        for field in (
-            "phone",
-            "email",
-            "category",
-            "call_status",
-            "requirements",
-        ):
-            new_value = _clip(row.get(field), limits[field])
-            if field == "email":
-                new_value = normalize_email(new_value)[: limits[field]]
+        for field in SOURCE_REFRESH_FIELDS:
+            new_value = values.get(field, "")
             if (
                 new_value
-                and (refresh_source_values or not getattr(target, field))
-                and new_value != getattr(target, field)
+                and (refresh_source_values or not getattr(target, field, ""))
+                and new_value != getattr(target, field, "")
             ):
                 setattr(target, field, new_value)
                 changed = True
-        contact_name = _clip(row.get("contact_name"), 255)
-        if (
-            contact_name
-            and (refresh_source_values or not target.contact_name)
-            and contact_name != target.contact_name
-        ):
-            target.contact_name = contact_name
+        # Provenance + next action only ever filled when empty.
+        next_action = _clip(row.get("next_action"), limits["next_action"])
+        if next_action and not target.next_action:
+            target.next_action = next_action
             changed = True
         source_sheet = _clip(row.get("source_sheet"), 255)
         if source_file and source_file != target.source_file:
@@ -434,7 +665,7 @@ def _upsert_rows(
         elif company_key not in pending:
             skipped += 1
 
-    return imported, updated, skipped
+    return imported, updated, skipped, duplicates, duplicate_phones
 
 
 # ----------------------------------------------------------------- routes
@@ -853,20 +1084,67 @@ def update_marketing_company(
     for field, value in changed.items():
         if field == "funnel_stage" and value not in FUNNEL_STAGES:
             raise HTTPException(status_code=422, detail="Invalid funnel stage")
-        if field == "sales_progress" and value not in SALES_PROGRESS:
+        if field == "sales_progress" and value not in (*SALES_PROGRESS, *LEGACY_SALES_PROGRESS):
             raise HTTPException(status_code=422, detail="Invalid sales progress")
-        if field == "follow_up_date" and value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
-            raise HTTPException(status_code=422, detail="Follow-up date must use YYYY-MM-DD")
-        if field == "follow_up_date" and value:
-            try:
-                date.fromisoformat(value)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=422, detail="Follow-up date must be a valid date"
-                ) from exc
+        if field == "deal_status" and value and value not in ("won", "lost", "open"):
+            raise HTTPException(status_code=422, detail="Deal status must be won, lost or open")
+        if field in ("follow_up_date", "closing_date", "follow_up_completed_at"):
+            if value and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                raise HTTPException(status_code=422, detail=f"{field} must use YYYY-MM-DD")
+            if value:
+                try:
+                    date.fromisoformat(value)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=422, detail=f"{field} must be a valid date"
+                    ) from exc
+        if field == "deal_value":
+            setattr(company, field, float(value or 0))
+            continue
         if field == "email":
             value = normalize_email(value)
-        setattr(company, field, value or "")
+        if field == "phone":
+            phone, phone_key = _normalise_phone(value)
+            company.phone_key = phone_key
+            value = phone or (value or "")
+        if field == "call_status":
+            value = _normalise_call_status(value)
+        if field == "company":
+            value = (value or "").strip()
+            new_key = _normalise_company_key(value)
+            if not new_key:
+                raise HTTPException(status_code=422, detail="Company name is required")
+            collision = (
+                db.query(MarketingCompany)
+                .filter(
+                    MarketingCompany.user_id == user.id,
+                    MarketingCompany.company_key == new_key,
+                    MarketingCompany.id != company.id,
+                )
+                .first()
+            )
+            if collision is not None:
+                raise HTTPException(status_code=409, detail="A company with this name already exists")
+            company.company_key = new_key
+        setattr(company, field, value if value is not None else "")
+
+    # Log real stage / deal / follow-up transitions onto the activity index.
+    activity_fields = {"funnel_stage", "sales_progress", "deal_status", "follow_up_completed_at"}
+    if activity_fields & set(changed):
+        from ..sales_activity import record_activity
+
+        record_activity(
+            db,
+            user.id,
+            activity_type="deal" if "deal_status" in changed else "stage",
+            event="stage_change" if "deal_status" not in changed else "deal_stage_change",
+            contact_id=company.id,
+            company_key=company.company_key,
+            channel="crm",
+            outcome=str(changed.get("deal_status") or changed.get("sales_progress") or changed.get("funnel_stage") or "completed"),
+            value_inr=float(company.deal_value or 0),
+            detail=f"Updated {', '.join(sorted(activity_fields & set(changed)))}",
+        )
     log_event(
         db,
         action="marketing_company.update",
@@ -879,6 +1157,7 @@ def update_marketing_company(
     db.commit()
     db.refresh(company)
     _invalidate_stats_cache()
+    invalidate_summary_cache()
     return company
 
 
@@ -897,17 +1176,33 @@ def create_marketing_company(
     company_key = _normalise_company_key(payload.company)
     if not company_key:
         raise HTTPException(status_code=422, detail="Company name is required")
+    phone, phone_key = _normalise_phone(payload.phone)
+    existing = (
+        db.query(MarketingCompany)
+        .filter(MarketingCompany.user_id == user.id, MarketingCompany.company_key == company_key)
+        .first()
+    )
+    if existing is None and phone_key:
+        existing = (
+            db.query(MarketingCompany)
+            .filter(MarketingCompany.user_id == user.id, MarketingCompany.phone_key == phone_key)
+            .first()
+        )
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="A company with this name or phone already exists")
 
     company = MarketingCompany(
         user_id=user.id,
         company=payload.company.strip(),
         company_key=company_key,
         contact_name=payload.contact_name.strip(),
-        phone=payload.phone.strip(),
+        phone=phone or payload.phone.strip(),
+        phone_key=phone_key,
         email=normalize_email(payload.email),
         category=payload.category.strip(),
-        call_status=payload.call_status.strip(),
+        call_status=_normalise_call_status(payload.call_status),
         requirements=payload.requirements.strip(),
+        segment=payload.segment.strip(),
         funnel_stage=payload.funnel_stage or "awareness",
         sales_progress=payload.sales_progress or "new",
         next_action=payload.next_action.strip(),
@@ -926,6 +1221,7 @@ def create_marketing_company(
         tenant_id=user.domain,
         detail={"company": company.company},
     )
+    invalidate_summary_cache()
     return company
 
 
@@ -969,7 +1265,11 @@ async def import_marketing_companies(
         file_name = path.strip().split("/")[-1]
 
     rows = _parse_workbook(raw)
-    imported, updated, skipped = _upsert_rows(db, user.id, rows, source_file=file_name)
+    imported, updated, skipped, duplicates, duplicate_phones = _upsert_rows(
+        db, user.id, rows, source_file=file_name
+    )
+    call_log_rows = _parse_call_log(raw)
+    call_log_days = apply_call_log(db, user.id, call_log_rows)
     db.commit()
 
     # Keep uploaded workbooks in the same GCS folder so tiles show everything.
@@ -981,15 +1281,24 @@ async def import_marketing_companies(
         except Exception:
             pass
     _invalidate_stats_cache()
+    invalidate_summary_cache()
 
     sheets = sorted({(row.get("source_sheet") or "") for row in rows if row.get("source_sheet")})
+    warnings: list[str] = []
+    if call_log_rows:
+        warnings.append(
+            f"Sheet3 daily calling log: {call_log_days} day(s) recorded as real call activity."
+        )
     return MarketingImportResult(
         ok=True,
         imported=imported,
         updated=updated,
         skipped=skipped,
+        duplicates=duplicates,
+        duplicate_phones=duplicate_phones,
         source=source_label,
         sheets=sheets,
+        warnings=warnings,
     )
 
 
@@ -1023,13 +1332,15 @@ def sync_marketing_companies(
     source: str = Query(default="all"),
     path: str = Query(default=""),
     bucket: str = Query(default=""),
+    overwrite: bool = Query(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """Sync the latest marketing workbook and/or customers CSV from GCS.
 
-    Pass ``path`` (and optional ``bucket``) to override the default workbook
-    object key (e.g. ``bucket=sales-crm&path=Contacts-metadata/marketing_list_kalika-12-6.xlsx``).
+    Safe by default: only blank source-owned fields are filled, so manually
+    updated contacts, call history, stages, follow-ups and deals survive.
+    Pass ``overwrite=true`` explicitly to refresh source-owned fields.
     """
     if source not in {"all", "marketing", "customers"}:
         raise HTTPException(status_code=400, detail="Source must be all, marketing, or customers")
@@ -1069,14 +1380,31 @@ def sync_marketing_companies(
         raise HTTPException(status_code=404, detail="; ".join(errors) or "No GCS sources found")
 
     try:
-        imported = updated = skipped = 0
+        imported = updated = skipped = duplicates = duplicate_phones = 0
         for file_name, file_rows in per_source:
-            i2, u2, s2 = _upsert_rows(
-                db, user.id, file_rows, refresh_source_values=True, source_file=file_name
+            i2, u2, s2, d2, p2 = _upsert_rows(
+                db,
+                user.id,
+                file_rows,
+                refresh_source_values=overwrite,
+                source_file=file_name,
             )
             imported += i2
             updated += u2
             skipped += s2
+            duplicates += d2
+            duplicate_phones += p2
+        # Sheet3 daily calling log (real call counts) is mirrored once per sync.
+        call_log_days = 0
+        for item_path in synced_sources:
+            if item_path.lower().endswith(".csv"):
+                continue
+            raw = gcs.download_blob(item_path)
+            if raw:
+                try:
+                    call_log_days += apply_call_log(db, user.id, _parse_call_log(raw))
+                except Exception as exc:  # pragma: no cover - call log is best effort
+                    errors.append(f"Call log failed for {item_path}: {type(exc).__name__}")
         db.commit()
     except Exception as exc:
         db.rollback()
@@ -1085,12 +1413,16 @@ def sync_marketing_companies(
             detail=f"db failed: {type(exc).__name__}: {exc}",
         ) from exc
     _invalidate_stats_cache()
+    invalidate_summary_cache()
 
     return {
         "ok": True,
         "imported": imported,
         "updated": updated,
         "skipped": skipped,
+        "duplicates": duplicates,
+        "duplicate_phones": duplicate_phones,
+        "call_log_days": call_log_days,
         "rows_parsed": len(rows),
         "sources": [f"gs://{target_bucket}/{item_path}" for item_path in synced_sources],
         "warnings": errors,

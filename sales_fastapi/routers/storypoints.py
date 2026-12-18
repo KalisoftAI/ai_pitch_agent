@@ -12,7 +12,8 @@ import json
 import logging
 import re
 import urllib.parse
-from datetime import datetime, timezone
+from collections import Counter
+from datetime import date, datetime, timezone
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -953,42 +954,84 @@ def get_sales_forecast_and_readiness(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Compute autonomous weekly sales forecast, readiness index, and high-leverage pipeline actions."""
-    points = db.query(CustomerStoryPoint).filter(CustomerStoryPoint.user_id == user.id).all()
-    records = [_storypoint_out(p) for p in points]
+    """Compute the weekly forecast from REAL activity, goals and company data.
 
-    total_count = len(records) or 1
-    sample_trials = len([r for r in records if r["current_stage"] == "sample_trial"])
-    negotiations = len([r for r in records if r["current_stage"] == "negotiation"])
-    leads = len([r for r in records if r["current_stage"] == "lead"])
-    active = len([r for r in records if r["current_stage"] == "active"])
+    No constant-driven tonnage, value or recommendation strings: every figure
+    is derived from stored records (journey_events, sales_goals,
+    marketing_companies, company_visits).
+    """
+    from ..models import CompanyVisit, JourneyEvent, SalesGoal
+    from ..sales_activity import goal_progress_from_activity
 
-    target_tonnage = 210.0  # Monthly factory target (MIDC Ahmednagar 7-10T/day)
-    forecasted_tonnage = round(140.0 + (sample_trials * 12.5) + (negotiations * 18.0) + (active * 25.0), 1)
-    pipeline_value = round(forecasted_tonnage * 1000 * 160.0, 2)  # Avg ₹160/kg rate
+    companies = db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).all()
+    goals = db.query(SalesGoal).filter(SalesGoal.user_id == user.id).all()
+    events = db.query(JourneyEvent).filter(JourneyEvent.user_id == user.id).limit(20000).all()
+    visits = db.query(CompanyVisit).filter(CompanyVisit.user_id == user.id).limit(20000).all()
 
-    territory_breakdown = {
-        "MIDC Supa / Ahmednagar": {
-            "executive": "Vikas Kumbharkar",
-            "active_accounts": len([r for r in records if "Vikas" in r["assigned_executive"]]),
-            "projected_tonnage_mt": 88.5,
-            "pipeline_stage": "High conversion on sample trials (Kflex, Mahindra Accelo)",
-        },
-        "IndoSpace Ranjangaon / Shirur": {
-            "executive": "Chandrakant Gadekar",
-            "active_accounts": len([r for r in records if "Chandrakant" in r["assigned_executive"]]),
-            "projected_tonnage_mt": 96.5,
-            "pipeline_stage": "MNC vendor code approvals in progress (Jabil India, FIAT)",
-        },
+    won = [c for c in companies if (c.deal_status or c.sales_progress) == "won"]
+    open_deals = [c for c in companies if c.deal_status == "open"]
+    pipeline_value = round(
+        sum(float(c.deal_value or 0) for c in won + open_deals), 2
+    )
+    target_tonnage = round(
+        sum(float(g.target_value or 0) for g in goals if "ton" in (g.metric_type or "").lower()),
+        1,
+    )
+    forecasted_tonnage = round(
+        sum(goal_progress_from_activity(db, user.id, g) for g in goals if "ton" in (g.metric_type or "").lower()),
+        1,
+    )
+    readiness_score = (
+        round(min(forecasted_tonnage / target_tonnage * 100, 100), 1)
+        if target_tonnage > 0
+        else 0.0
+    )
+
+    stage_counts = Counter((c.sales_progress or "new") for c in companies)
+    lead_count = len([c for c in companies if (c.funnel_stage or "awareness") == "awareness"])
+    stage_breakdown = {
+        "leads": lead_count,
+        "sample_trials": len([v for v in visits if "trial" in (v.visit_type or "").lower()]),
+        "negotiations": stage_counts.get("quote_sent", 0) + stage_counts.get("negotiating", 0),
+        "active_contracts": len(won),
     }
 
-    readiness_score = min(round((forecasted_tonnage / target_tonnage) * 100.0, 1), 98.5)
+    # Territory + executive readiness from goals and real visits.
+    territory_breakdown: dict[str, dict[str, Any]] = {}
+    for goal in goals:
+        person = (goal.sales_person or "").strip() or "Unassigned"
+        slot = territory_breakdown.setdefault(
+            person, {"executive": person, "visits": 0, "target": 0.0, "actual": 0.0}
+        )
+        slot["target"] += float(goal.target_value or 0)
+        slot["actual"] += goal_progress_from_activity(db, user.id, goal)
+    for visit in visits:
+        person = (visit.sales_person or "").strip() or "Unassigned"
+        slot = territory_breakdown.setdefault(
+            person, {"executive": person, "visits": 0, "target": 0.0, "actual": 0.0}
+        )
+        slot["visits"] += 1
+    for slot in territory_breakdown.values():
+        slot["readiness_pct"] = (
+            round(min(slot["actual"] / slot["target"] * 100, 100), 1)
+            if slot["target"] > 0
+            else 0.0
+        )
 
+    # Recommendations derived from real due follow-ups / open deals (no canned text).
+    today = date.today().isoformat()
+    due = [
+        c for c in companies
+        if (c.follow_up_date or "")[:10] and (c.follow_up_date or "")[:10] <= today
+        and not c.follow_up_completed_at
+    ]
     high_leverage_actions = [
-        "Deliver 29-micron elongation report to Jabil India QA team to unlock 4 MT monthly supply.",
-        "Dispatch witty follow-up message to Rahul Deshmukh (Mahindra Accelo) to break inbox clutter.",
-        "Confirm trial roll batch sign-off with Kflex India SCM manager for 2.5 MT insulation wrap order.",
-        "Sync weekly sales readiness snapshot to gs://sales-crm/Sales_Intelligence_Analysis/.",
+        f"Follow up with {c.company}: {c.next_action or 'no next action recorded'} "
+        f"(due {c.follow_up_date})."
+        for c in sorted(due, key=lambda c: c.follow_up_date or "")[:5]
+    ] + [
+        f"Close open deal with {c.company} (value ₹{float(c.deal_value or 0):,.0f})."
+        for c in open_deals[:3]
     ]
 
     return {
@@ -997,14 +1040,11 @@ def get_sales_forecast_and_readiness(
         "forecasted_tonnage_mt": forecasted_tonnage,
         "pipeline_value_inr": pipeline_value,
         "pipeline_readiness_pct": readiness_score,
-        "stage_breakdown": {
-            "leads": leads,
-            "sample_trials": sample_trials,
-            "negotiations": negotiations,
-            "active_contracts": active,
-        },
+        "readiness_score_pct": readiness_score,
+        "stage_breakdown": stage_breakdown,
         "territory_breakdown": territory_breakdown,
         "high_leverage_actions": high_leverage_actions,
+        "event_count": len(events),
         "gcs_synced_path": f"gs://{GCS_BUCKET_CRM}/{GCS_PREFIX_INTELLIGENCE}weekly_sales_forecast.json",
         "last_updated": datetime.now(timezone.utc).isoformat(),
     }

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import datetime
 from typing import Any
 
@@ -137,6 +138,43 @@ def list_messages(
     )
 
 
+def _mirror_whatsapp(
+    user_id: int,
+    to: str,
+    text: str,
+    status: str,
+    source_ref: str,
+    *,
+    message_id: str = "",
+    channel: str = "whatsapp",
+    campaign_id: int = 0,
+) -> None:
+    """Mirror a REAL send into journey_events on a separate session.
+
+    Never fabricates delivery/read states: only the status actually recorded by
+    the gateway is used. Failure cannot affect the send response.
+    """
+    from ..sales_activity import track_activity_safe
+
+    digits = re.sub(r"\D", "", str(to or ""))[-10:]
+    track_activity_safe(
+        user_id=user_id,
+        activity_type="whatsapp",
+        event="whatsapp_message",
+        channel=channel,
+        outcome=status or "sent",
+        detail=(text or "")[:1000],
+        source_ref=source_ref,
+        meta={
+            "phone": str(to or ""),
+            "phone_key": digits,
+            "message_id": message_id,
+            "campaign_id": campaign_id,
+        },
+        stage="interest",
+    )
+
+
 def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: User, db: Session) -> WhatsAppSendResponse:
     if not settings.WHATSAPP_ENABLED:
         raise HTTPException(status_code=503, detail="WhatsApp channel is disabled")
@@ -167,6 +205,10 @@ def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: Use
         ip_address=request.client.host if request.client else "",
         detail={"to": payload.to, "gateway_id": result.get("id", ""), "integration": EXISTING},
         commit=True,
+    )
+    _mirror_whatsapp(
+        user.id, payload.to, payload.text, result.get("status", "sent"),
+        f"whatsapp_message:{record.id}", message_id=str(result.get("id", "")),
     )
     return WhatsAppSendResponse(
         ok=True,
@@ -200,6 +242,9 @@ def _send_via_baileys(payload: WhatsAppSendRequest, request: Request, user: User
     except Exception as exc:  # noqa: BLE001 - surfaced as 502
         record.status = "failed"
         db.commit()
+        _mirror_whatsapp(
+            user.id, payload.to, payload.text, "failed", f"whatsapp_message:{record.id}"
+        )
         raise HTTPException(status_code=502, detail=f"Baileys gateway error: {exc}") from exc
     record.status = "sent" if result.get("success", True) else "failed"
     record.sent_at = datetime.utcnow()
@@ -213,6 +258,11 @@ def _send_via_baileys(payload: WhatsAppSendRequest, request: Request, user: User
         ip_address=request.client.host if request.client else "",
         detail={"to": payload.to, "gateway_id": result.get("messageId", ""), "integration": BAILEYS},
         commit=True,
+    )
+    _mirror_whatsapp(
+        user.id, payload.to, payload.text,
+        "sent" if result.get("success", True) else "failed",
+        f"whatsapp_message:{record.id}", message_id=str(result.get("messageId", "")),
     )
     return WhatsAppSendResponse(
         ok=bool(result.get("success", True)),
@@ -298,11 +348,16 @@ def baileys_send_message(payload: dict[str, Any], request: Request, user: User =
     except Exception as exc:  # noqa: BLE001
         record.status = "failed"
         db.commit()
+        _mirror_whatsapp(user.id, to, text, "failed", f"whatsapp_message:{record.id}")
         raise HTTPException(status_code=502, detail=f"Baileys gateway error: {exc}") from exc
     record.status = "sent" if result.get("success", True) else "failed"
     record.sent_at = datetime.utcnow()
     db.commit()
     log_event(db, action="whatsapp.send", actor_user_id=user.id, resource_type="whatsapp", resource_id=str(record.id), ip_address=request.client.host if request.client else "", detail={"to": to, "integration": BAILEYS, "gateway_id": result.get("messageId", "")}, commit=True)
+    _mirror_whatsapp(
+        user.id, to, text, record.status, f"whatsapp_message:{record.id}",
+        message_id=str(result.get("messageId", "")),
+    )
     return result
 
 

@@ -233,6 +233,34 @@ def _result(campaign: Campaign, db: Session) -> dict[str, Any]:
     }
 
 
+def _mirror_results(user_id: int, campaign_id: int, result: dict[str, Any]) -> None:
+    """Mirror REAL recipient statuses onto the shared activity index."""
+    from ..sales_activity import track_activity_safe
+
+    for item in result.get("results", []):
+        import re as _re
+
+        phone = str(item.get("phone") or "")
+        digits = _re.sub(r"\D", "", phone)[-10:]
+        track_activity_safe(
+            user_id=user_id,
+            activity_type="whatsapp",
+            event="campaign_message",
+            channel="whatsapp",
+            outcome=str(item.get("status") or "pending"),
+            detail=str(item.get("error") or "")[:500],
+            source_ref=f"campaign_message:{item.get('id')}",
+            meta={
+                "phone": phone,
+                "phone_key": digits,
+                "campaign_id": campaign_id,
+                "message_id": str(item.get("provider_id") or ""),
+                "contact_name": item.get("contact_name") or "",
+            },
+            stage="interest",
+        )
+
+
 def _owned_campaign(campaign_id: int, user: User, db: Session) -> Campaign:
     campaign = db.get(Campaign, campaign_id)
     if (
@@ -311,6 +339,7 @@ def dispatch_template(
         },
         commit=True,
     )
+    _mirror_results(user.id, campaign.id, result)
     return result
 
 
@@ -360,4 +389,5 @@ def retry_dispatch(
         detail={"retried": len(rows), "sent": result["sent"], "failed": result["failed"]},
         commit=True,
     )
+    _mirror_results(user.id, campaign.id, result)
     return result

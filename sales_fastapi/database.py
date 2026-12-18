@@ -85,6 +85,21 @@ def _ensure_columns() -> None:
         if "role" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(32) DEFAULT 'sales'"))
+    if "journey_events" in insp.get_table_names():
+        # Unified sales-activity index (journey_events is the only activity store).
+        cols = {c["name"] for c in insp.get_columns("journey_events")}
+        for column, ddl in (
+            ("activity_type", "VARCHAR(32) DEFAULT ''"),
+            ("outcome", "VARCHAR(64) DEFAULT ''"),
+            ("executive", "VARCHAR(128) DEFAULT ''"),
+            ("value_inr", "FLOAT DEFAULT 0"),
+            ("occurred_at", "TIMESTAMP"),
+            ("source_ref", "VARCHAR(128) DEFAULT ''"),
+            ("company_key", "VARCHAR(255) DEFAULT ''"),
+        ):
+            if column not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE journey_events ADD COLUMN {column} {ddl}"))
     if "company_visits" in insp.get_table_names():
         cols = {c["name"] for c in insp.get_columns("company_visits")}
         for column, ddl in (
@@ -121,6 +136,16 @@ def _ensure_columns() -> None:
             ("marketing_approved", "BOOLEAN DEFAULT FALSE"),
             ("source_reference", "VARCHAR(512) DEFAULT ''"),
             ("segment", "VARCHAR(64) DEFAULT ''"),
+            # Follow-up / deal / activity lifecycle fields.
+            ("phone_key", "VARCHAR(32) DEFAULT ''"),
+            ("follow_up_completed_at", "VARCHAR(10) DEFAULT ''"),
+            ("deal_status", "VARCHAR(16) DEFAULT ''"),
+            ("deal_value", "FLOAT DEFAULT 0"),
+            ("closing_date", "VARCHAR(10) DEFAULT ''"),
+            ("deal_remarks", "TEXT DEFAULT ''"),
+            ("last_activity_at", "TIMESTAMP"),
+            ("last_channel", "VARCHAR(32) DEFAULT ''"),
+            ("last_status", "VARCHAR(32) DEFAULT ''"),
         ):
             if column not in cols:
                 with engine.begin() as conn:

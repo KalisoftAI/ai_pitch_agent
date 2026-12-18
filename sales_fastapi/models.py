@@ -548,6 +548,17 @@ class JourneyEvent(Base):
     meta: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
+    # Unified sales-activity index. journey_events is the single activity store
+    # for calls, WhatsApp sends, follow-ups, deal stages and milestones; the
+    # message/ERP tables stay authoritative for their own records.
+    activity_type: Mapped[str] = mapped_column(String(32), index=True, default="")
+    outcome: Mapped[str] = mapped_column(String(64), index=True, default="")
+    executive: Mapped[str] = mapped_column(String(128), index=True, default="")
+    value_inr: Mapped[float] = mapped_column(Float, default=0.0)
+    occurred_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    source_ref: Mapped[str] = mapped_column(String(128), index=True, default="")
+    company_key: Mapped[str] = mapped_column(String(255), index=True, default="")
+
 
 class VoiceTranscript(Base):
     """Call-recording transcription + layered analysis (sound, tone, context, lead)."""
@@ -756,6 +767,24 @@ class MarketingCompany(Base):
     marketing_approved: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     source_reference: Mapped[str] = mapped_column(String(512), default="")
     segment: Mapped[str] = mapped_column(String(64), default="", index=True)
+
+    # Normalised phone used as a fallback match key during workbook imports.
+    phone_key: Mapped[str] = mapped_column(String(32), default="", index=True)
+
+    # Follow-up lifecycle
+    follow_up_completed_at: Mapped[str] = mapped_column(String(10), default="")
+
+    # Deal lifecycle (single active deal per company; ERP/Tally stay authoritative
+    # for actual orders and invoices).
+    deal_status: Mapped[str] = mapped_column(String(16), default="", index=True)
+    deal_value: Mapped[float] = mapped_column(Float, default=0.0)
+    closing_date: Mapped[str] = mapped_column(String(10), default="")
+    deal_remarks: Mapped[str] = mapped_column(Text, default="")
+
+    # Denormalised last-activity pointers for fast table rendering.
+    last_activity_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_channel: Mapped[str] = mapped_column(String(32), default="")
+    last_status: Mapped[str] = mapped_column(String(32), default="")
 
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
