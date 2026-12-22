@@ -6,15 +6,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# Install dependencies
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+# Copy application code
+COPY sales_fastapi/ sales_fastapi/
 
-RUN python manage.py collectstatic --noinput
-
+# Expose the port
 EXPOSE 8080
 
-CMD python manage.py migrate --noinput && \
-    python manage.py create_app_user && \
-    gunicorn sales_project.wsgi:application --bind :$PORT --workers 4 --timeout 120 --access-logfile -
+# Start the application
+CMD ["uvicorn", "sales_fastapi.main:app", "--host", "0.0.0.0", "--port", "8080"]
