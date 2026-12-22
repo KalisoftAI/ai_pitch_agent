@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react";
 import path from "node:path";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react({ jsxRuntime: "classic" })],
   base: "/static/",
   server: {
     port: 5173,

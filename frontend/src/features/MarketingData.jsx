@@ -403,21 +403,28 @@ export function MarketingData({ onNotice }) {
         <section className="panel table-panel">
           <div className="table-toolbar"><div><div className="section-kicker">SOURCE ARCHIVES</div><h3>{archives.length} Sales-new archives</h3></div><span className="muted">Raw source traceability preserved</span></div>
           <div className="table-wrap">
-            <table>
-              <thead><tr><th>Archive</th><th>Status</th><th>Raw messages</th><th>New</th><th>Duplicates</th><th>Bytes</th></tr></thead>
-              <tbody>
+            <div className="table-container">
+              <div className="table-header">
+                <div>Archive</div>
+                <div>Status</div>
+                <div>Raw messages</div>
+                <div>New</div>
+                <div>Duplicates</div>
+                <div>Bytes</div>
+              </div>
+              <div className="table-content">
                 {archives.map((archive) => (
-                  <tr key={archive.id || archive.filename}>
-                    <td><b>{archive.filename}</b><br /><small>{archive.sha256?.slice(0, 16)}</small></td>
-                    <td><Pill tone={archive.processing_status === "processed" ? "approved" : "rejected"}>{archive.processing_status}</Pill></td>
-                    <td>{archive.raw_messages}</td>
-                    <td>{archive.new_messages}</td>
-                    <td>{archive.duplicate_messages}</td>
-                    <td>{archive.bytes}</td>
-                  </tr>
-                ))
-              </tbody>
-            </table>
+                  <div key={archive.id || archive.filename} className="table-row">
+                    <div className="table-cell"><b>{archive.filename}</b><br /><small>{archive.sha256?.slice(0, 16)}</small></div>
+                    <div className="table-cell"><Pill tone={archive.processing_status === "approved" ? "approved" : "rejected"}>{archive.processing_status}</Pill></div>
+                    <div className="table-cell">{archive.raw_messages}</div>
+                    <div className="table-cell">{archive.new_messages}</div>
+                    <div className="table-cell">{archive.duplicate_messages}</div>
+                    <div className="table-cell">{archive.bytes}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
         </section>
       )}
@@ -521,7 +528,7 @@ export function MarketingData({ onNotice }) {
                     <td><Pill tone="pending">{mc.funnel_stage || "—"}</Pill></td>
                     <td><Pill tone="pending">{mc.sales_progress || "—"}</Pill></td>
                     <td><Pill tone="pending">{mc.deal_status || "—"}</Pill></td>
-                    <td>{mc.deal_value ? `₹${mc.deal_value:,}` : "—"}</td>
+                    <td>{mc.deal_value != null ? `₹${mc.deal_value}` : "—"}</td>
                     <td>{mc.next_action || "—"}</td>
                     <td>{mc.source_sheet || "—"}</td>
                   </tr>
