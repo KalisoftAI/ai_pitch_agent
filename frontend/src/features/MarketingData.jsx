@@ -1,6 +1,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
+// @jsxImportSource ../features.jsx
+// @jsx jsx
+
   Check, Database, Download, FileText, RefreshCw, Search, ShieldCheck, TrendingUp, Users,
+  Calendar, Clock, MessageSquarePlus, PhoneCall, FileText as FileTextIcon, Eye, Link,
 } from "lucide-react";
 
 const API = "/api";
@@ -33,6 +37,42 @@ function Pill({ children, tone = "" }) {
   return <span className={`status-pill ${tone}`}>{children}</span>;
 }
 
+// Canonical call status options (same as backend CALL_STATUS_CANONICAL)
+const CALL_STATUS_OPTIONS = [
+  { value: "not answered", label: "Not answered" },
+  { value: "invalid number", label: "Invalid number" },
+  { value: "busy", label: "Busy" },
+  { value: "switched off", label: "Switched off" },
+  { value: "not interested", label: "Not interested" },
+  { value: "call later", label: "Call later" },
+  { value: "no requirement", label: "No requirement" },
+  { value: "details sent", label: "Details sent" },
+  { value: "reached", label: "Reached" },
+  { value: "quotation sent", label: "Quotation sent" },
+  { value: "pending", label: "Pending" },
+];
+
+// Funnel stage options
+const FUNNEL_STAGE_OPTIONS = [
+  { value: "awareness", label: "Awareness" },
+  { value: "interest", label: "Interest" },
+  { value: "decision", label: "Decision" },
+  { value: "action", label: "Action" },
+];
+
+// Sales progress options
+const SALES_PROGRESS_OPTIONS = [
+  { value: "new", label: "New" },
+  { value: "video_sent", label: "Video sent" },
+  { value: "catalog_sent", label: "Catalog sent" },
+  { value: "requirements_requested", label: "Requirements requested" },
+  { value: "rate_requested", label: "Rate requested" },
+  { value: "quote_sent", label: "Quote sent" },
+  { value: "material_sent", label: "Material sent" },
+  { value: "won", label: "Won" },
+  { value: "lost", label: "Lost" },
+];
+
 export function MarketingData({ onNotice }) {
   const [status, setStatus] = useState(null);
   const [sales, setSales] = useState({ items: [], total: 0, counts: {} });
@@ -42,8 +82,15 @@ export function MarketingData({ onNotice }) {
   const [query, setQuery] = useState("");
   const [signalType, setSignalType] = useState("");
   const [contactType, setContactType] = useState("");
+  const [marketingTab, setMarketingTab] = useState("stats");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+
+  const [marketingData, setMarketingData] = useState(null);
+  const [marketingCompanies, setMarketingCompanies] = useState({ items: [], total: 0 });
+  const [callStatusOptions, setCallStatusOptions] = useState(CALL_STATUS_OPTIONS);
+  const [funnelStageOptions, setFunnelStageOptions] = useState(FUNNEL_STAGE_OPTIONS);
+  const [salesProgressOptions, setSalesProgressOptions] = useState(SALES_PROGRESS_OPTIONS);
 
   const notify = useCallback((text, type = "ok") => {
     if (onNotice) onNotice({ type, text });
@@ -73,18 +120,54 @@ export function MarketingData({ onNotice }) {
     setReview(await request("/customer-engagement/review?limit=100"));
   }, []);
 
+  const loadMarketingStats = useCallback(async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const data = await request("/customer-engagement/marketing-stats");
+      setMarketingData(data);
+      return data;
+    } catch (err) {
+      setError(err.message);
+      notify(err.message, "error");
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const loadMarketingCompanies = useCallback(async (filters = {}) => {
+    const params = new URLSearchParams({ limit: "50" });
+    if (filters.q) params.set("q", filters.q);
+    if (filters.call_status) params.set("call_status", filters.call_status);
+    if (filters.funnel_stage) params.set("funnel_stage", filters.funnel_stage);
+    if (filters.sales_progress) params.set("sales_progress", filters.sales_progress);
+    setMarketingCompanies(await request(`/customer-engagement/marketing-companies?${params}`));
+  }, []);
+
+  const loadMarketingConstants = useCallback(async () => {
+    try {
+      const data = await request("/customer-engagement/marketing-constants");
+      setCallStatusOptions(data.call_status);
+      setFunnelStageOptions(data.funnel_stage);
+      setSalesProgressOptions(data.sales_progress);
+    } catch (err) {
+      notify(err.message, "error");
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     setBusy(true);
     setError("");
     try {
-      await loadStatus();
-      await Promise.all([loadSales(), loadContacts(), loadReview()]);
+      await Promise.all([loadStatus(), loadSales(), loadContacts(), loadReview(), loadMarketingStats(), loadMarketingCompanies(), loadMarketingConstants()]);
     } catch (err) {
       setError(err.message);
+      notify(err.message, "error");
     } finally {
       setBusy(false);
     }
-  }, [loadStatus, loadSales, loadContacts, loadReview]);
+  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
@@ -120,13 +203,64 @@ export function MarketingData({ onNotice }) {
   const archives = status?.archives || [];
   const gemma = status?.gemma4 || {};
 
+  // Helper to format call status
+  const formatCallStatus = (status) => {
+    if (!status) return "-";
+    const statusMap = {
+      "not answered": "info",
+      "invalid number": "rejected",
+      "busy": "pending",
+      "switched off": "rejected",
+      "not interested": "rejected",
+      "call later": "pending",
+      "no requirement": "info",
+      "details sent": "approved",
+      "reached": "approved",
+      "quotation sent": "approved",
+      "pending": "pending",
+    };
+    return statusMap[status] || "pending";
+  };
+
+  // Helper to format funnel stage
+  const formatFunnelStage = (stage) => {
+    const stageMap = {
+      "awareness": "info",
+      "interest": "pending",
+      "decision": "pending",
+      "action": "pending",
+    };
+    return stageMap[stage] || "pending";
+  };
+
+  // Helper to format sales progress
+  const formatSalesProgress = (progress) => {
+    const progressMap = {
+      "new": "info",
+      "video_sent": "pending",
+      "catalog_sent": "pending",
+      "requirements_requested": "pending",
+      "rate_requested": "pending",
+      "quote_sent": "approved",
+      "material_sent": "approved",
+      "won": "approved",
+      "lost": "rejected",
+    };
+    return progressMap[progress] || "pending";
+  };
+
   return (
     <div className="content">
       <div className="page-heading">
         <div>
           <div className="section-kicker">SALES & MARKETING DATA</div>
           <h2>Customer Engagement Desk</h2>
-          <p className="muted">Review-only metadata from the six Sales-new WhatsApp archives. Production data is unchanged until approval.</p>
+          <p className="muted">
+            Review-only metadata from the six Sales-new WhatsApp archives.
+            Production data is unchanged until approval.
+            {" "}<button className="secondary-button small" onClick={loadMarketingStats}
+              disabled={busy}><RefreshCw size={12} /> Load Marketing</button>
+          </p>
         </div>
         <div className="button-row">
           <button className="secondary-button" onClick={loadAll} disabled={busy}><RefreshCw size={16} /> Refresh</button>
@@ -141,6 +275,7 @@ export function MarketingData({ onNotice }) {
         <div className="kpi"><div className="k-label">Contacts</div><div className="k-value">{counts.contacts ?? "-"}</div><div className="k-sub">{counts.external_contacts ?? 0} external</div></div>
         <div className="kpi"><div className="k-label">Order signals</div><div className="k-value">{counts.order_signals ?? counts.orders ?? 0}</div><div className="k-sub">0 confirmed orders</div></div>
         <div className="kpi"><div className="k-label">Sales signals</div><div className="k-value">{counts.counted_sales_signals ?? counts.sales_signals ?? "-"}</div><div className="k-sub">{counts.sales_signals ?? 0} total records</div></div>
+        <div className="kpi"><div className="k-label">Marketing companies</div><div className="k-value">{marketingData?.total_marketing_companies ?? "-"}</div><div className="k-sub">{marketingData?.deal_won ?? 0} won / {marketingData?.deal_lost ?? 0} lost</div></div>
         <div className="kpi"><div className="k-label">Pending review</div><div className="k-value">{counts.pending_reviews ?? 0}</div><div className="k-sub">Human approval required</div></div>
       </div>
 
@@ -167,8 +302,8 @@ export function MarketingData({ onNotice }) {
       </section>
 
       <div className="ce-tabs" role="tablist">
-        {[["sales", "Sales signals"], ["contacts", "Contacts"], ["review", "Review queue"], ["archives", "Archives"]].map(([value, label]) => (
-          <button key={value} role="tab" aria-selected={tab === value} className={tab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>
+        {[["sales", "Sales signals"], ["contacts", "Contacts"], ["review", "Review queue"], ["archives", "Archives"], ["marketing", "Marketing data"]].map(([value, label]) => (
+          <button key={value} role="tab" aria-selected={tab === value || marketingTab === value} className={tab === value || marketingTab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>
         ))}
       </div>
 
@@ -280,12 +415,126 @@ export function MarketingData({ onNotice }) {
                     <td>{archive.duplicate_messages}</td>
                     <td>{archive.bytes}</td>
                   </tr>
-                ))}
+                ))
               </tbody>
             </table>
           </div>
         </section>
       )}
+
+      {marketingData && marketingTab === "stats" && (
+        <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
+          <div className="table-toolbar"><div><div className="section-kicker">MARKETING KPIs (Database)</div><h3>{marketingData.total_marketing_companies} marketing companies</h3></div></div>
+          <div className="kpi-strip-two">
+            <div className="kpi"><div className="k-label">By Call Status</div><div className="k-value">{Object.keys(marketingData.by_call_status || {}).length > 0 ? Object.keys(marketingData.by_call_status).join(", ") : "-"}</div><div className="k-sub">Total calls tracked</div></div>
+            <div className="kpi"><div className="k-label">By Funnel Stage</div><div className="k-value">{Object.keys(marketingData.by_funnel_stage || {}).length > 0 ? Object.keys(marketingData.by_funnel_stage).join(", ") : "-"}</div><div className="k-sub">Awareness → Decision</div></div>
+            <div className="kpi"><div className="k-label">By Sales Progress</div><div className="k-value">{Object.keys(marketingData.by_sales_progress || {}).length > 0 ? Object.keys(marketingData.by_sales_progress).join(", ") : "-"}</div><div className="k-sub">New → Won/Lost</div></div>
+            <div className="kpi"><div className="k-label">Deal Outcomes</div><div className="k-value">{marketingData.deal_won} Won / {marketingData.deal_lost} Lost / {marketingData.deal_pending} Pending</div><div className="k-sub">Win rate: {marketingData.total_marketing_companies > 0 ? ((marketingData.deal_won / marketingData.total_marketing_companies) * 100).toFixed(1) : "0"}%</div></div>
+          </div>
+          <div>
+            <h4>Recent Activity (last 10)</h4>
+            <div className="recent-activity-list">
+              {marketingData.recent_activities.map((a, i) => (
+                <div key={i} className="activity-item">
+                  <span className="activity-type">{a.activity_type || "—"}</span>
+                  <span className="activity-outcome">{a.outcome || "—"}</span>
+                  <span className="activity-company">{a.company_key || "—"}</span>
+                  <span className="activity-time">{a.occurred_at ? new Date(a.occurred_at).toLocaleString() : "—"}</span>
+                </div>
+              ))}
+              {marketingData.recent_activities.length === 0 && <p className="muted">No recent activities.</p>}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {marketingCompanies && marketingTab === "companies" && (
+        <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
+          <div className="table-toolbar">
+            <div className="search-field">
+              <Search size={15} />
+              <input
+                value={""}
+                onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+                placeholder="Search company, contact, phone, or email"
+              />
+            </div>
+            <select
+              value={marketingTabCallStatus || ""}
+              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+            >
+              <option value="">All call statuses</option>
+              {callStatusOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={marketingTabFunnelStage || ""}
+              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+            >
+              <option value="">All funnel stages</option>
+              {funnelStageOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <select
+              value={marketingTabSalesProgress || ""}
+              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+            >
+              <option value="">All sales progress</option>
+              {salesProgressOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Company</th>
+                  <th>Contact</th>
+                  <th>Phone</th>
+                  <th>Email</th>
+                  <th>Call Status</th>
+                  <th>Funnel Stage</th>
+                  <th>Sales Progress</th>
+                  <th>Deal Status</th>
+                  <th>Deal Value</th>
+                  <th>Next Action</th>
+                  <th>Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                {marketingCompanies.items.map((mc) => (
+                  <tr key={mc.id}>
+                    <td><b>{mc.company || "—"}</b></td>
+                    <td>{mc.contact_name || "—"}</td>
+                    <td>{mc.phone || "—"}</td>
+                    <td>{mc.email || "—"}</td>
+                    <td><Pill tone="pending">{mc.call_status || "—"}</Pill></td>
+                    <td><Pill tone="pending">{mc.funnel_stage || "—"}</Pill></td>
+                    <td><Pill tone="pending">{mc.sales_progress || "—"}</Pill></td>
+                    <td><Pill tone="pending">{mc.deal_status || "—"}</Pill></td>
+                    <td>{mc.deal_value ? `₹${mc.deal_value:,}` : "—"}</td>
+                    <td>{mc.next_action || "—"}</td>
+                    <td>{mc.source_sheet || "—"}</td>
+                  </tr>
+                ))}
+                {!marketingCompanies.items.length && <tr><td colSpan={11}><small className="muted">No marketing companies match the current filter.</small></td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Action panel - contact-level actions */}
+      {error && <div className="so-notice error" style={{ marginBottom: 14, marginTop: 14 }}>{error}</div>}
     </div>
   );
 }

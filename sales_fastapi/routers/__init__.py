@@ -23,6 +23,7 @@ from .media import router as media_router
 from .ops import router as ops_router
 from .outreach_forms import router as outreach_forms_router
 from .outreach_whatsapp import router as outreach_whatsapp_router
+from .enhanced_import import router as enhanced_import_router
 from .public_links import router as public_links_router
 from .sales import router as sales_router
 from .sales_activity import router as sales_activity_router
@@ -85,4 +86,5 @@ __all__ = [
     "visits_router",
     "voice_router",
     "whatsapp_router",
+    "enhanced_import_router",
 ]

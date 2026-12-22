@@ -54,6 +54,7 @@ from .routers import (
     visits_router,
     voice_router,
     whatsapp_router,
+    enhanced_import_router,
 )
 from .routers.category_campaigns import router as category_campaigns_router
 from .routers.template_dispatch import router as template_dispatch_router
@@ -108,6 +109,7 @@ app.include_router(storypoints_router, prefix=api_prefix)
 app.include_router(governance_router, prefix=api_prefix)
 app.include_router(llm_router, prefix=api_prefix)
 app.include_router(marketing_companies_router, prefix=api_prefix)
+app.include_router(enhanced_import_router, prefix=api_prefix)
 app.include_router(media_router, prefix=api_prefix)
 app.include_router(whatsapp_router, prefix=api_prefix)
 app.include_router(voice_router, prefix=api_prefix)
