@@ -45,6 +45,7 @@ from ..models import (
 from ..sales_activity import sales_activity_summary
 from ..security import get_current_user
 from ..tally_sync import tally_stats
+from ..unified_contacts import build_unified_contacts
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -418,6 +419,7 @@ def dashboard_summary(
 
     # Single cached aggregation of real sales activity (no demo analytics).
     sales_activity = sales_activity_summary(db, user.id, days=30)
+    unified_stats = build_unified_contacts(db, user, view="all", limit=1, offset=0)["stats"]
 
     gcp = _gcp_services()
     return {
@@ -441,6 +443,7 @@ def dashboard_summary(
         "field": field_block,
         "field_hub": field_hub,
         "sales_activity": sales_activity,
+        "unified_contacts": unified_stats,
         "critical_chat_notifications": critical_chat_notifications,
         "recommendations": _recommendations(
             db, erp_block, social_block, voice_block, tally_block, instore_block, field_block

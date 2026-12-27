@@ -41,7 +41,7 @@ class UserOut(BaseModel):
 class ContactBase(BaseModel):
     company: str = Field(default="", max_length=255)
     name: str = Field(default="", max_length=255)
-    email: str = Field(..., min_length=3, max_length=320)
+    email: str = Field(default="", max_length=320)
     phone: str = Field(default="", max_length=512)
     domain: str = Field(default="", max_length=255)
     intent: str = Field(default="", max_length=64)
@@ -60,6 +60,18 @@ class ContactBase(BaseModel):
 class ContactCreate(ContactBase):
     source: str = "manual"
     gcs_path: str = ""
+    link_to_marketing: bool = False
+    category: str = ""
+    region: str = ""
+
+    @model_validator(mode="after")
+    def require_identifier(self):
+        if not any(
+            str(v or "").strip()
+            for v in (self.email, self.phone, self.name, self.company)
+        ):
+            raise ValueError("Provide at least an email, phone, name, or company")
+        return self
 
 
 class ContactUpdate(BaseModel):
@@ -680,6 +692,12 @@ class MarketingCompanyOut(BaseModel):
     email: str = ""
     category: str = ""
     call_status: str = ""
+    raw_call_status: str = ""
+    address: str = ""
+    region: str = ""
+    details_sent: str = ""
+    whatsapp_status: str = ""
+    quotation_status: str = ""
     requirements: str = ""
     funnel_stage: str = "awareness"
     sales_progress: str = "new"
@@ -710,6 +728,12 @@ class MarketingCompanyCreate(BaseModel):
     email: str = ""
     category: str = ""
     call_status: str = ""
+    raw_call_status: str = ""
+    address: str = ""
+    region: str = ""
+    details_sent: str = ""
+    whatsapp_status: str = ""
+    quotation_status: str = ""
     requirements: str = ""
     segment: str = ""
     funnel_stage: str = "awareness"
@@ -725,6 +749,12 @@ class MarketingCompanyUpdate(BaseModel):
     email: Optional[str] = None
     category: Optional[str] = None
     call_status: Optional[str] = None
+    raw_call_status: Optional[str] = None
+    address: Optional[str] = None
+    region: Optional[str] = None
+    details_sent: Optional[str] = None
+    whatsapp_status: Optional[str] = None
+    quotation_status: Optional[str] = None
     requirements: Optional[str] = None
     segment: Optional[str] = None
     funnel_stage: Optional[str] = None

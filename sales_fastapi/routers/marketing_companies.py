@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 from ..contact_validation import normalize_email, valid_email, valid_phone
 from ..database import get_db
 from ..governance.audit import log_event
-from ..models import Campaign, CampaignMessage, IntegrationSetting, MarketingCompany, User
+from ..models import Campaign, CampaignMessage, Contact, IntegrationSetting, MarketingCompany, User
 from ..sales_activity import apply_call_log, invalidate_summary_cache
 from ..schemas import (
     MarketingCompanyCreate,
@@ -589,7 +589,8 @@ def _upsert_rows(
 
         phone, phone_key = _normalise_phone(row.get("phone"))
         email = normalize_email(_clip(row.get("email"), 320))[:320]
-        call_status = _normalise_call_status(row.get("call_status"))
+        raw_status = _cell(row.get("call_status"))[:255]
+        call_status = _normalise_call_status(raw_status)
         values = {
             "contact_name": _clip(row.get("contact_name"), 255),
             "phone": phone[: limits["phone"]],
@@ -597,6 +598,12 @@ def _upsert_rows(
             "email": email,
             "category": _clip(row.get("category"), 255),
             "call_status": call_status[: limits["call_status"]],
+            "raw_call_status": raw_status,
+            "address": _clip(row.get("address"), 2000),
+            "region": _clip(row.get("region"), 128),
+            "details_sent": _clip(row.get("details_sent"), 255),
+            "whatsapp_status": _clip(row.get("whatsapp_status"), 128),
+            "quotation_status": _clip(row.get("quotation_status"), 128),
             "requirements": _clip(row.get("requirements"), limits["requirements"]),
         }
 
@@ -677,6 +684,12 @@ def _apply_filters(
     call_status: str | None = None,
     funnel_stage: str | None = None,
     sales_progress: str | None = None,
+    region: str | None = None,
+    deal_status: str | None = None,
+    source_file: str | None = None,
+    details_sent: str | None = None,
+    quotation_status: str | None = None,
+    follow_up_status: str | None = None,
     due_follow_up: bool = False,
     requirements_only: bool = False,
     has_phone: bool = False,
@@ -699,11 +712,35 @@ def _apply_filters(
     if category:
         query = query.filter(MarketingCompany.category.ilike(f"%{category}%"))
     if call_status:
-        query = query.filter(MarketingCompany.call_status.ilike(f"%{call_status}%"))
+        query = query.filter(
+            MarketingCompany.call_status.ilike(f"%{call_status}%")
+            | MarketingCompany.raw_call_status.ilike(f"%{call_status}%")
+        )
     if funnel_stage:
         query = query.filter(MarketingCompany.funnel_stage == funnel_stage)
     if sales_progress:
         query = query.filter(MarketingCompany.sales_progress == sales_progress)
+    if region:
+        query = query.filter(MarketingCompany.region.ilike(f"%{region}%"))
+    if deal_status:
+        query = query.filter(MarketingCompany.deal_status == deal_status)
+    if source_file:
+        query = query.filter(MarketingCompany.source_file.ilike(f"%{source_file}%"))
+    if details_sent:
+        query = query.filter(MarketingCompany.details_sent.ilike(f"%{details_sent}%"))
+    if quotation_status:
+        query = query.filter(MarketingCompany.quotation_status.ilike(f"%{quotation_status}%"))
+    if follow_up_status == "due":
+        today = datetime.now().date().isoformat()
+        query = query.filter(
+            MarketingCompany.follow_up_date != "",
+            MarketingCompany.follow_up_date <= today,
+        )
+    elif follow_up_status == "upcoming":
+        today = datetime.now().date().isoformat()
+        query = query.filter(MarketingCompany.follow_up_date > today)
+    elif follow_up_status == "completed":
+        query = query.filter(MarketingCompany.follow_up_completed_at != "")
     if due_follow_up:
         query = query.filter(
             MarketingCompany.follow_up_date != "",
@@ -1073,11 +1110,10 @@ def update_marketing_company(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    company = (
-        db.query(MarketingCompany)
-        .filter(MarketingCompany.id == company_id, MarketingCompany.user_id == user.id)
-        .first()
-    )
+    q = db.query(MarketingCompany).filter(MarketingCompany.id == company_id)
+    if user.role != "admin":
+        q = q.filter(MarketingCompany.user_id == user.id)
+    company = q.first()
     if company is None:
         raise HTTPException(status_code=404, detail="Marketing company not found")
     changed = payload.model_dump(exclude_unset=True)
@@ -1108,6 +1144,8 @@ def update_marketing_company(
             company.phone_key = phone_key
             value = phone or (value or "")
         if field == "call_status":
+            if not getattr(company, "raw_call_status", "") and value:
+                company.raw_call_status = str(value).strip()[:255]
             value = _normalise_call_status(value)
         if field == "company":
             value = (value or "").strip()
@@ -1161,6 +1199,99 @@ def update_marketing_company(
     return company
 
 
+@router.get("/check-duplicate")
+def check_marketing_duplicate(
+    company: str = Query(default=""),
+    phone: str = Query(default=""),
+    email: str = Query(default=""),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Check normalized company, phone, and email across marketing_companies, contacts, and unified sources."""
+    from ..unified_contacts import _norm_name_key, _norm_phone_10, build_unified_contacts
+
+    ckey = _normalise_company_key(company)
+    _, pkey = _normalise_phone(phone)
+    p10 = _norm_phone_10(phone)
+    em = normalize_email(email)
+    matches: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    if ckey or pkey or em:
+        for mc in db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).all():
+            reasons = []
+            if ckey and mc.company_key == ckey:
+                reasons.append("company")
+            if pkey and mc.phone_key == pkey:
+                reasons.append("phone")
+            if em and mc.email and normalize_email(mc.email) == em:
+                reasons.append("email")
+            if reasons:
+                key = f"marketing:{mc.id}"
+                seen.add(key)
+                matches.append(
+                    {
+                        "id": mc.id,
+                        "source_table": "marketing_companies",
+                        "company": mc.company,
+                        "contact_name": mc.contact_name,
+                        "phone": mc.phone,
+                        "email": mc.email,
+                        "matched_on": reasons,
+                    }
+                )
+
+        for c in db.query(Contact).all():
+            reasons = []
+            if ckey and _norm_name_key(c.company) == ckey:
+                reasons.append("company")
+            if p10 and _norm_phone_10(c.phone) == p10:
+                reasons.append("phone")
+            if em and c.email and not c.email.endswith("@placeholder.local") and normalize_email(c.email) == em:
+                reasons.append("email")
+            if reasons:
+                key = f"contact:{c.id}"
+                seen.add(key)
+                matches.append(
+                    {
+                        "id": c.id,
+                        "source_table": "contacts",
+                        "company": c.company,
+                        "contact_name": c.name,
+                        "phone": c.phone,
+                        "email": c.email,
+                        "matched_on": reasons,
+                    }
+                )
+
+        if ckey or p10 or em:
+            uni = build_unified_contacts(db, user, view="all", limit=5000, offset=0)
+            for item in uni["items"]:
+                if item["original_id"] in seen:
+                    continue
+                reasons = []
+                if ckey and _norm_name_key(item.get("company_name")) == ckey:
+                    reasons.append("company")
+                if p10 and _norm_phone_10(item.get("phone")) == p10:
+                    reasons.append("phone")
+                if em and item.get("email") and normalize_email(item["email"]) == em:
+                    reasons.append("email")
+                if reasons:
+                    matches.append(
+                        {
+                            "id": item["original_id"],
+                            "source_table": ",".join(item.get("linked_sources") or []),
+                            "company": item.get("company_name") or "",
+                            "contact_name": item.get("person_name") or "",
+                            "phone": item.get("phone") or "",
+                            "email": item.get("email") or "",
+                            "matched_on": reasons,
+                        }
+                    )
+
+    return {"duplicate": bool(matches), "matches": matches[:10]}
+
+
 @router.post("", response_model=MarketingCompanyOut, status_code=201)
 def create_marketing_company(
     payload: MarketingCompanyCreate,
@@ -1191,6 +1322,7 @@ def create_marketing_company(
     if existing is not None:
         raise HTTPException(status_code=409, detail="A company with this name or phone already exists")
 
+    raw_status = (payload.call_status or "").strip()[:255]
     company = MarketingCompany(
         user_id=user.id,
         company=payload.company.strip(),
@@ -1200,7 +1332,8 @@ def create_marketing_company(
         phone_key=phone_key,
         email=normalize_email(payload.email),
         category=payload.category.strip(),
-        call_status=_normalise_call_status(payload.call_status),
+        call_status=_normalise_call_status(raw_status),
+        raw_call_status=raw_status,
         requirements=payload.requirements.strip(),
         segment=payload.segment.strip(),
         funnel_stage=payload.funnel_stage or "awareness",
@@ -1231,6 +1364,7 @@ async def import_marketing_companies(
     file: UploadFile | None = File(default=None),
     bucket: str = Form(default=""),
     path: str = Form(default=""),
+    preview: bool = Form(default=False),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1269,6 +1403,20 @@ async def import_marketing_companies(
         db, user.id, rows, source_file=file_name
     )
     call_log_rows = _parse_call_log(raw)
+    if preview:
+        db.rollback()
+        sheets = sorted({(row.get("source_sheet") or "") for row in rows if row.get("source_sheet")})
+        return MarketingImportResult(
+            ok=True,
+            imported=imported,
+            updated=updated,
+            skipped=skipped,
+            duplicates=duplicates,
+            duplicate_phones=duplicate_phones,
+            source=f"preview:{source_label}",
+            sheets=sheets,
+            warnings=["Preview mode: no database or GCS changes were committed."],
+        )
     call_log_days = apply_call_log(db, user.id, call_log_rows)
     db.commit()
 

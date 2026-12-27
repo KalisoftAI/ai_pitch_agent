@@ -78,16 +78,33 @@ export function MarketingData({ onNotice }) {
   const [sales, setSales] = useState({ items: [], total: 0, counts: {} });
   const [contacts, setContacts] = useState({ items: [], total: 0 });
   const [review, setReview] = useState({ items: [], total: 0, counts: {} });
-  const [tab, setTab] = useState("sales");
+  const [tab, setTab] = useState("companies");
   const [query, setQuery] = useState("");
   const [signalType, setSignalType] = useState("");
   const [contactType, setContactType] = useState("");
-  const [marketingTab, setMarketingTab] = useState("stats");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   const [marketingData, setMarketingData] = useState(null);
   const [marketingCompanies, setMarketingCompanies] = useState({ items: [], total: 0 });
+  const [mcFilters, setMcFilters] = useState({
+    q: "",
+    call_status: "",
+    category: "",
+    region: "",
+    deal_status: "",
+    source_file: "",
+    details_sent: "",
+    quotation_status: "",
+    follow_up_status: "",
+    requirements_only: false,
+    funnel_stage: "",
+    sales_progress: "",
+    sort: "recent",
+  });
+  const [mcOffset, setMcOffset] = useState(0);
+  const [editingMc, setEditingMc] = useState(null);
+  const [editBusy, setEditBusy] = useState(false);
   const [callStatusOptions, setCallStatusOptions] = useState(CALL_STATUS_OPTIONS);
   const [funnelStageOptions, setFunnelStageOptions] = useState(FUNNEL_STAGE_OPTIONS);
   const [salesProgressOptions, setSalesProgressOptions] = useState(SALES_PROGRESS_OPTIONS);
@@ -136,14 +153,51 @@ export function MarketingData({ onNotice }) {
     }
   }, []);
 
-  const loadMarketingCompanies = useCallback(async (filters = {}) => {
-    const params = new URLSearchParams({ limit: "50" });
+  const loadMarketingCompanies = useCallback(async (filters = {}, nextOffset = 0) => {
+    const params = new URLSearchParams({ limit: "50", offset: String(nextOffset) });
     if (filters.q) params.set("q", filters.q);
     if (filters.call_status) params.set("call_status", filters.call_status);
     if (filters.funnel_stage) params.set("funnel_stage", filters.funnel_stage);
     if (filters.sales_progress) params.set("sales_progress", filters.sales_progress);
+    if (filters.category) params.set("category", filters.category);
+    if (filters.region) params.set("region", filters.region);
+    if (filters.deal_status) params.set("deal_status", filters.deal_status);
+    if (filters.source_file) params.set("source_file", filters.source_file);
+    if (filters.details_sent) params.set("details_sent", filters.details_sent);
+    if (filters.quotation_status) params.set("quotation_status", filters.quotation_status);
+    if (filters.follow_up_status) params.set("follow_up_status", filters.follow_up_status);
+    if (filters.requirements_only) params.set("requirements_only", "true");
+    if (filters.sort) params.set("sort", filters.sort);
     setMarketingCompanies(await request(`/customer-engagement/marketing-companies?${params}`));
   }, []);
+
+  const saveCompanyTracking = async (event) => {
+    event.preventDefault();
+    if (!editingMc) return;
+    setEditBusy(true);
+    try {
+      await request(`/marketing-companies/${editingMc.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          call_status: editingMc.call_status || "",
+          requirements: editingMc.requirements || "",
+          details_sent: editingMc.details_sent || "",
+          whatsapp_status: editingMc.whatsapp_status || "",
+          quotation_status: editingMc.quotation_status || "",
+          follow_up_date: editingMc.follow_up_date || "",
+          sales_progress: editingMc.sales_progress || "new",
+          next_action: editingMc.next_action || "",
+        }),
+      });
+      notify("Marketing activity updated.", "success");
+      setEditingMc(null);
+      await Promise.all([loadMarketingCompanies(mcFilters, mcOffset), loadMarketingStats()]);
+    } catch (err) {
+      notify(err.message, "error");
+    } finally {
+      setEditBusy(false);
+    }
+  };
 
   const loadMarketingConstants = useCallback(async () => {
     try {
@@ -160,14 +214,24 @@ export function MarketingData({ onNotice }) {
     setBusy(true);
     setError("");
     try {
-      await Promise.all([loadStatus(), loadSales(), loadContacts(), loadReview(), loadMarketingStats(), loadMarketingCompanies(), loadMarketingConstants()]);
-    } catch (err) {
-      setError(err.message);
-      notify(err.message, "error");
+      const results = await Promise.allSettled([
+        loadMarketingCompanies(mcFilters, mcOffset),
+        loadMarketingStats(),
+        loadMarketingConstants(),
+        loadStatus(),
+        loadSales(),
+        loadContacts(),
+        loadReview(),
+      ]);
+      const dbFailed = results.slice(0, 2).find((r) => r.status === "rejected");
+      if (dbFailed) {
+        setError(dbFailed.reason?.message || "Failed to load marketing data");
+        notify(dbFailed.reason?.message || "Failed to load marketing data", "error");
+      }
     } finally {
       setBusy(false);
     }
-  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants]);
+  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants, mcFilters, mcOffset, notify]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
@@ -253,13 +317,10 @@ export function MarketingData({ onNotice }) {
     <div className="content">
       <div className="page-heading">
         <div>
-          <div className="section-kicker">SALES & MARKETING DATA</div>
+          <div className="section-kicker">SALES &amp; MARKETING DATA</div>
           <h2>Customer Engagement Desk</h2>
           <p className="muted">
-            Review-only metadata from the six Sales-new WhatsApp archives.
-            Production data is unchanged until approval.
-            {" "}<button className="secondary-button small" onClick={loadMarketingStats}
-              disabled={busy}><RefreshCw size={12} /> Load Marketing</button>
+            Live marketing workbook management from database alongside Sales-new WhatsApp archive review metadata.
           </p>
         </div>
         <div className="button-row">
@@ -269,14 +330,63 @@ export function MarketingData({ onNotice }) {
       </div>
 
       {error && <div className="so-notice error" style={{ marginBottom: 14 }}>{error}</div>}
+      {status && status.data_available === false && (
+        <div className="so-notice" style={{ marginBottom: 14 }}>
+          WhatsApp archive metadata (<code>gs://kalika_enterprises/sales-metadata/</code>) is not synced locally. Database-backed <b>Marketing Companies</b> and <b>Marketing KPIs</b> are active below.
+        </div>
+      )}
 
       <div className="kpi-strip">
-        <div className="kpi brand"><div className="k-label">Archives</div><div className="k-value">{counts.archives ?? "-"}</div><div className="k-sub">{status?.processed_archives ?? 0} processed</div></div>
-        <div className="kpi"><div className="k-label">Contacts</div><div className="k-value">{counts.contacts ?? "-"}</div><div className="k-sub">{counts.external_contacts ?? 0} external</div></div>
-        <div className="kpi"><div className="k-label">Order signals</div><div className="k-value">{counts.order_signals ?? counts.orders ?? 0}</div><div className="k-sub">0 confirmed orders</div></div>
-        <div className="kpi"><div className="k-label">Sales signals</div><div className="k-value">{counts.counted_sales_signals ?? counts.sales_signals ?? "-"}</div><div className="k-sub">{counts.sales_signals ?? 0} total records</div></div>
-        <div className="kpi"><div className="k-label">Marketing companies</div><div className="k-value">{marketingData?.total_marketing_companies ?? "-"}</div><div className="k-sub">{marketingData?.deal_won ?? 0} won / {marketingData?.deal_lost ?? 0} lost</div></div>
-        <div className="kpi"><div className="k-label">Pending review</div><div className="k-value">{counts.pending_reviews ?? 0}</div><div className="k-sub">Human approval required</div></div>
+        <div className="kpi brand" role="button" tabIndex={0} onClick={() => setTab("companies")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Marketing Companies</div>
+          <div className="k-value">{marketingData?.unique_marketing_companies ?? marketingData?.total_marketing_companies ?? "-"}</div>
+          <div className="k-sub">{marketingData?.total_marketing_companies ?? 0} total rows · {marketingData?.deal_won ?? 0} won</div>
+        </div>
+        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("stats")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Call Statuses</div>
+          <div className="k-value">{Object.values(marketingData?.by_call_status || {}).reduce((a, b) => a + b, 0)}</div>
+          <div className="k-sub">{Object.keys(marketingData?.by_call_status || {}).length} distinct statuses</div>
+        </div>
+        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("archives")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Archives</div>
+          <div className="k-value">{counts.archives ?? 0}</div>
+          <div className="k-sub">{status?.processed_archives ?? 0} processed</div>
+        </div>
+        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("contacts")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Archive Contacts</div>
+          <div className="k-value">{counts.contacts ?? 0}</div>
+          <div className="k-sub">{counts.external_contacts ?? 0} external</div>
+        </div>
+        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("sales")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Sales Signals</div>
+          <div className="k-value">{counts.counted_sales_signals ?? counts.sales_signals ?? 0}</div>
+          <div className="k-sub">{counts.order_signals ?? counts.orders ?? 0} order signals</div>
+        </div>
+        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("review")} style={{ cursor: "pointer" }}>
+          <div className="k-label">Pending Review</div>
+          <div className="k-value">{counts.pending_reviews ?? 0}</div>
+          <div className="k-sub">Human approval required</div>
+        </div>
+      </div>
+
+      <div className="button-row" style={{ flexWrap: "wrap", marginBottom: 14 }}>
+        {[
+          ["companies", `Marketing Companies (${marketingCompanies?.total ?? 0})`],
+          ["stats", "Marketing KPIs & Activity"],
+          ["sales", `Sales Signals (${sales?.total ?? 0})`],
+          ["contacts", `Archive Contacts (${contacts?.total ?? 0})`],
+          ["review", `Review Queue (${review?.total ?? 0})`],
+          ["archives", `Source Archives (${archives.length})`],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={tab === key ? "primary-button compact" : "secondary-button compact"}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <section className="panel" style={{ marginBottom: 14 }}>
@@ -300,12 +410,6 @@ export function MarketingData({ onNotice }) {
           <div><Check size={17} /><span>Errors: {status?.errors ?? 0} · Warnings: {status?.warnings ?? 0}</span></div>
         </div>
       </section>
-
-      <div className="ce-tabs" role="tablist">
-        {[["sales", "Sales signals"], ["contacts", "Contacts"], ["review", "Review queue"], ["archives", "Archives"], ["marketing", "Marketing data"]].map(([value, label]) => (
-          <button key={value} role="tab" aria-selected={tab === value || marketingTab === value} className={tab === value || marketingTab === value ? "active" : ""} onClick={() => setTab(value)}>{label}</button>
-        ))}
-      </div>
 
       {(tab === "sales" || tab === "contacts") && (
         <div className="table-toolbar">
@@ -429,19 +533,47 @@ export function MarketingData({ onNotice }) {
         </section>
       )}
 
-      {marketingData && marketingTab === "stats" && (
+      {marketingData && tab === "stats" && (
         <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
-          <div className="table-toolbar"><div><div className="section-kicker">MARKETING KPIs (Database)</div><h3>{marketingData.total_marketing_companies} marketing companies</h3></div></div>
+          <div className="table-toolbar"><div><div className="section-kicker">MARKETING KPIs (DATABASE)</div><h3>{marketingData.unique_marketing_companies ?? marketingData.total_marketing_companies} unique companies ({marketingData.total_marketing_companies} total rows)</h3></div></div>
           <div className="kpi-strip-two">
-            <div className="kpi"><div className="k-label">By Call Status</div><div className="k-value">{Object.keys(marketingData.by_call_status || {}).length > 0 ? Object.keys(marketingData.by_call_status).join(", ") : "-"}</div><div className="k-sub">Total calls tracked</div></div>
-            <div className="kpi"><div className="k-label">By Funnel Stage</div><div className="k-value">{Object.keys(marketingData.by_funnel_stage || {}).length > 0 ? Object.keys(marketingData.by_funnel_stage).join(", ") : "-"}</div><div className="k-sub">Awareness → Decision</div></div>
-            <div className="kpi"><div className="k-label">By Sales Progress</div><div className="k-value">{Object.keys(marketingData.by_sales_progress || {}).length > 0 ? Object.keys(marketingData.by_sales_progress).join(", ") : "-"}</div><div className="k-sub">New → Won/Lost</div></div>
-            <div className="kpi"><div className="k-label">Deal Outcomes</div><div className="k-value">{marketingData.deal_won} Won / {marketingData.deal_lost} Lost / {marketingData.deal_pending} Pending</div><div className="k-sub">Win rate: {marketingData.total_marketing_companies > 0 ? ((marketingData.deal_won / marketingData.total_marketing_companies) * 100).toFixed(1) : "0"}%</div></div>
+            <div className="kpi">
+              <div className="k-label">Top Call Statuses</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {Object.entries(marketingData.by_call_status || {}).slice(0, 8).map(([k, v]) => (
+                  <Pill key={k} tone={formatCallStatus(k)}>{k}: {v}</Pill>
+                ))}
+                {!Object.keys(marketingData.by_call_status || {}).length && <span className="muted">No call statuses yet</span>}
+              </div>
+            </div>
+            <div className="kpi">
+              <div className="k-label">Funnel Stages</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {Object.entries(marketingData.by_funnel_stage || {}).map(([k, v]) => (
+                  <Pill key={k} tone={formatFunnelStage(k)}>{k}: {v}</Pill>
+                ))}
+                {!Object.keys(marketingData.by_funnel_stage || {}).length && <span className="muted">—</span>}
+              </div>
+            </div>
+            <div className="kpi">
+              <div className="k-label">Sales Progress</div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }}>
+                {Object.entries(marketingData.by_sales_progress || {}).map(([k, v]) => (
+                  <Pill key={k} tone={formatSalesProgress(k)}>{k.replaceAll("_", " ")}: {v}</Pill>
+                ))}
+                {!Object.keys(marketingData.by_sales_progress || {}).length && <span className="muted">—</span>}
+              </div>
+            </div>
+            <div className="kpi">
+              <div className="k-label">Deal Outcomes</div>
+              <div className="k-value">{marketingData.deal_won} Won / {marketingData.deal_lost} Lost / {marketingData.deal_pending} Pending</div>
+              <div className="k-sub">Win rate: {marketingData.total_marketing_companies > 0 ? ((marketingData.deal_won / marketingData.total_marketing_companies) * 100).toFixed(1) : "0"}%</div>
+            </div>
           </div>
-          <div>
+          <div style={{ marginTop: 14 }}>
             <h4>Recent Activity (last 10)</h4>
             <div className="recent-activity-list">
-              {marketingData.recent_activities.map((a, i) => (
+              {(marketingData.recent_activities || []).map((a, i) => (
                 <div key={i} className="activity-item">
                   <span className="activity-type">{a.activity_type || "—"}</span>
                   <span className="activity-outcome">{a.outcome || "—"}</span>
@@ -449,56 +581,131 @@ export function MarketingData({ onNotice }) {
                   <span className="activity-time">{a.occurred_at ? new Date(a.occurred_at).toLocaleString() : "—"}</span>
                 </div>
               ))}
-              {marketingData.recent_activities.length === 0 && <p className="muted">No recent activities.</p>}
+              {!(marketingData.recent_activities || []).length && <p className="muted">No recent activities.</p>}
             </div>
           </div>
         </section>
       )}
 
-      {marketingCompanies && marketingTab === "companies" && (
+      {marketingCompanies && tab === "companies" && (
         <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
-          <div className="table-toolbar">
+          <div className="table-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
             <div className="search-field">
               <Search size={15} />
               <input
-                value={""}
-                onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+                value={mcFilters.q}
+                onChange={(event) => {
+                  const next = { ...mcFilters, q: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
                 placeholder="Search company, contact, phone, or email"
               />
             </div>
             <select
-              value={marketingTabCallStatus || ""}
-              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+              value={mcFilters.call_status}
+              onChange={(event) => {
+                const next = { ...mcFilters, call_status: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
             >
               <option value="">All call statuses</option>
               {callStatusOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
+            </select>
+            <input
+              placeholder="Category"
+              value={mcFilters.category}
+              onChange={(event) => {
+                const next = { ...mcFilters, category: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
+              style={{ maxWidth: 130 }}
+            />
+            <input
+              placeholder="Region"
+              value={mcFilters.region}
+              onChange={(event) => {
+                const next = { ...mcFilters, region: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
+              style={{ maxWidth: 120 }}
+            />
+            <select
+              value={mcFilters.follow_up_status}
+              onChange={(event) => {
+                const next = { ...mcFilters, follow_up_status: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
+            >
+              <option value="">All follow-ups</option>
+              <option value="due">Due / Overdue</option>
+              <option value="upcoming">Upcoming</option>
+              <option value="completed">Completed</option>
             </select>
             <select
-              value={marketingTabFunnelStage || ""}
-              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+              value={mcFilters.deal_status}
+              onChange={(event) => {
+                const next = { ...mcFilters, deal_status: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
             >
-              <option value="">All funnel stages</option>
-              {funnelStageOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
+              <option value="">All deals</option>
+              <option value="pending">Pending</option>
+              <option value="won">Won</option>
+              <option value="lost">Lost</option>
             </select>
+            <input
+              placeholder="Source workbook"
+              value={mcFilters.source_file}
+              onChange={(event) => {
+                const next = { ...mcFilters, source_file: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
+              style={{ maxWidth: 150 }}
+            />
             <select
-              value={marketingTabSalesProgress || ""}
-              onChange={(event) => setMarketingCompanies({ items: [], total: 0 })} // placeholder
+              value={mcFilters.sort}
+              onChange={(event) => {
+                const next = { ...mcFilters, sort: event.target.value };
+                setMcFilters(next);
+                setMcOffset(0);
+                loadMarketingCompanies(next, 0);
+              }}
             >
-              <option value="">All sales progress</option>
-              {salesProgressOptions.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
+              <option value="recent">Sort: Recent</option>
+              <option value="company">Sort: Company A-Z</option>
+              <option value="follow_up">Sort: Follow-up Date</option>
+              <option value="progress">Sort: Sales Progress</option>
+              <option value="updated">Sort: Last Updated</option>
             </select>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+              <input
+                type="checkbox"
+                checked={mcFilters.requirements_only}
+                onChange={(event) => {
+                  const next = { ...mcFilters, requirements_only: event.target.checked };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              />
+              Has requirements
+            </label>
           </div>
           <div className="table-wrap">
             <table>
@@ -508,13 +715,20 @@ export function MarketingData({ onNotice }) {
                   <th>Contact</th>
                   <th>Phone</th>
                   <th>Email</th>
-                  <th>Call Status</th>
-                  <th>Funnel Stage</th>
+                  <th>Address</th>
+                  <th>Category</th>
+                  <th>Region</th>
+                  <th>Call Status (Original / Norm.)</th>
+                  <th>Requirements</th>
+                  <th>Details Sent</th>
+                  <th>WhatsApp Status</th>
+                  <th>Quotation</th>
+                  <th>Last Activity</th>
+                  <th>Follow-up</th>
                   <th>Sales Progress</th>
                   <th>Deal Status</th>
-                  <th>Deal Value</th>
-                  <th>Next Action</th>
-                  <th>Source</th>
+                  <th>Source File / Sheet</th>
+                  <th>Track</th>
                 </tr>
               </thead>
               <tbody>
@@ -524,18 +738,86 @@ export function MarketingData({ onNotice }) {
                     <td>{mc.contact_name || "—"}</td>
                     <td>{mc.phone || "—"}</td>
                     <td>{mc.email || "—"}</td>
-                    <td><Pill tone="pending">{mc.call_status || "—"}</Pill></td>
-                    <td><Pill tone="pending">{mc.funnel_stage || "—"}</Pill></td>
+                    <td><small>{mc.address || "—"}</small></td>
+                    <td>{mc.category || "—"}</td>
+                    <td>{mc.region || "—"}</td>
+                    <td>
+                      <Pill tone="pending">{mc.raw_call_status || mc.call_status || "—"}</Pill>
+                      {mc.raw_call_status && mc.call_status && mc.raw_call_status.toLowerCase() !== mc.call_status.toLowerCase() && (
+                        <div><small className="muted">norm: {mc.call_status}</small></div>
+                      )}
+                    </td>
+                    <td><small>{mc.requirements || "—"}</small></td>
+                    <td>{mc.details_sent || "—"}</td>
+                    <td>{mc.whatsapp_status || "—"}</td>
+                    <td>{mc.quotation_status || "—"}</td>
+                    <td><small>{mc.last_activity_at ? new Date(mc.last_activity_at).toLocaleDateString() : (mc.last_status || "—")}</small></td>
+                    <td>{mc.follow_up_date || "—"}</td>
                     <td><Pill tone="pending">{mc.sales_progress || "—"}</Pill></td>
-                    <td><Pill tone="pending">{mc.deal_status || "—"}</Pill></td>
-                    <td>{mc.deal_value != null ? `₹${mc.deal_value}` : "—"}</td>
-                    <td>{mc.next_action || "—"}</td>
-                    <td>{mc.source_sheet || "—"}</td>
+                    <td><Pill tone={mc.deal_status === "won" ? "approved" : "pending"}>{mc.deal_status || "—"}</Pill></td>
+                    <td><small>{mc.source_file || "—"}<br />{mc.source_sheet || ""}</small></td>
+                    <td>
+                      <button
+                        type="button"
+                        className="secondary-button compact"
+                        onClick={() => setEditingMc({ ...mc })}
+                      >
+                        Update
+                      </button>
+                    </td>
                   </tr>
                 ))}
-                {!marketingCompanies.items.length && <tr><td colSpan={11}><small className="muted">No marketing companies match the current filter.</small></td></tr>}
+                {!marketingCompanies.items.length && <tr><td colSpan={18}><small className="muted">No marketing companies match the current filter.</small></td></tr>}
               </tbody>
             </table>
+          </div>
+          {editingMc && (
+            <form className="panel form-panel" onSubmit={saveCompanyTracking} style={{ marginTop: 12 }}>
+              <div className="form-heading">
+                <div><div className="section-kicker">TRACK ACTIVITY</div><h4>{editingMc.company} (Original Status: {editingMc.raw_call_status || "—"})</h4></div>
+                <button type="button" className="secondary-button compact" onClick={() => setEditingMc(null)}>Close</button>
+              </div>
+              <div className="form-grid">
+                <input placeholder="Call Status" value={editingMc.call_status || ""} onChange={(e) => setEditingMc({ ...editingMc, call_status: e.target.value })} />
+                <input placeholder="Requirements" value={editingMc.requirements || ""} onChange={(e) => setEditingMc({ ...editingMc, requirements: e.target.value })} />
+                <input placeholder="Details Sent" value={editingMc.details_sent || ""} onChange={(e) => setEditingMc({ ...editingMc, details_sent: e.target.value })} />
+                <input placeholder="WhatsApp Status" value={editingMc.whatsapp_status || ""} onChange={(e) => setEditingMc({ ...editingMc, whatsapp_status: e.target.value })} />
+                <input placeholder="Quotation Status" value={editingMc.quotation_status || ""} onChange={(e) => setEditingMc({ ...editingMc, quotation_status: e.target.value })} />
+                <input type="date" placeholder="Follow-up Date" value={editingMc.follow_up_date || ""} onChange={(e) => setEditingMc({ ...editingMc, follow_up_date: e.target.value })} />
+                <select value={editingMc.sales_progress || "new"} onChange={(e) => setEditingMc({ ...editingMc, sales_progress: e.target.value })}>
+                  {salesProgressOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                </select>
+                <input placeholder="Next Action" value={editingMc.next_action || ""} onChange={(e) => setEditingMc({ ...editingMc, next_action: e.target.value })} />
+              </div>
+              <button type="submit" className="primary-button compact" disabled={editBusy}>{editBusy ? "Saving..." : "Save Activity"}</button>
+            </form>
+          )}
+          <div className="table-toolbar" style={{ justifyContent: "space-between", marginTop: 8 }}>
+            <small className="muted">Showing {marketingCompanies.items.length} of {marketingCompanies.total}</small>
+            <div className="button-row">
+              <button
+                className="secondary-button compact"
+                disabled={mcOffset === 0}
+                onClick={() => {
+                  const next = Math.max(0, mcOffset - 50);
+                  setMcOffset(next);
+                  loadMarketingCompanies(mcFilters, next);
+                }}
+              >
+                Prev
+              </button>
+              <button
+                className="secondary-button compact"
+                disabled={mcOffset + 50 >= marketingCompanies.total}
+                onClick={() => {
+                  const next = mcOffset + 50;
+                  setMcOffset(next);
+                  loadMarketingCompanies(mcFilters, next);
+                }}
+              >
+                Next
+              </button>
+            </div>
           </div>
         </section>
       )}

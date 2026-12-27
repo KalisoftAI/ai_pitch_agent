@@ -97,7 +97,26 @@ def _contains(value: Any, needle: str) -> bool:
 
 @router.get("/status")
 def processing_status(user=Depends(get_current_user)):
-    manifest, source = _manifest()
+    manifest, source = _load_document("manifest.json")
+    if manifest is None:
+        return {
+            "data_available": False,
+            "data_source": "unavailable",
+            "status": "not_synced_locally",
+            "generated_at": None,
+            "source_prefix": f"gs://{BUCKET}/{PREFIX}",
+            "processed_archives": 0,
+            "production_data_modified": False,
+            "human_approval_required": True,
+            "counts": {},
+            "errors": 0,
+            "warnings": 0,
+            "archives": [],
+            "gemma4": {},
+            "review_counts": {},
+            "versions": [],
+            "outputs": {},
+        }
     archives_doc, _ = _load_document("source_archives.json")
     errors_doc, _ = _load_document("processing_errors.json")
     review_doc, _ = _load_document("review_queue.json")
@@ -134,7 +153,14 @@ def list_contacts(
 ):
     contacts_doc, source = _load_document("contacts_metadata.json")
     if contacts_doc is None:
-        raise HTTPException(status_code=404, detail="Contacts metadata is unavailable")
+        return {
+            "data_available": False,
+            "data_source": "unavailable",
+            "total": 0,
+            "limit": limit,
+            "offset": offset,
+            "items": [],
+        }
     records = contacts_doc.get("records", [])
     filtered: list[dict[str, Any]] = []
     for contact in records:
@@ -172,7 +198,16 @@ def list_sales(
 ):
     sales_doc, source = _load_document("sales_metadata.json")
     if sales_doc is None:
-        raise HTTPException(status_code=404, detail="Sales metadata is unavailable")
+        return {
+            "data_available": False,
+            "data_source": "unavailable",
+            "total": 0,
+            "limit": limit,
+            "offset": offset,
+            "counts": {},
+            "by_signal_type": {},
+            "items": [],
+        }
     records = sales_doc.get("records", [])
     filtered: list[dict[str, Any]] = []
     for signal in records:
@@ -204,7 +239,7 @@ def list_sales(
 def list_categories(user=Depends(get_current_user)):
     categories_doc, source = _load_document("categories_metadata.json")
     if categories_doc is None:
-        raise HTTPException(status_code=404, detail="Category metadata is unavailable")
+        return {"data_available": False, "data_source": "unavailable", "categories": []}
     return {"data_source": source, **categories_doc}
 
 
@@ -216,7 +251,17 @@ def review_queue(
 ):
     review_doc, source = _load_document("review_queue.json")
     if review_doc is None:
-        raise HTTPException(status_code=404, detail="Review queue is unavailable")
+        return {
+            "data_available": False,
+            "data_source": "unavailable",
+            "human_approval_required": True,
+            "production_data_modified": False,
+            "counts": {},
+            "total": 0,
+            "limit": limit,
+            "offset": offset,
+            "items": [],
+        }
     items = review_doc.get("items", [])
     return {
         "data_source": source,
@@ -253,13 +298,28 @@ def export_metadata(user=Depends(get_current_user)):
 @router.get("/marketing-stats")
 def marketing_stats(user=Depends(get_current_user), db: Session = Depends(get_db)):
     """Return real KPIs from the MarketingCompany database table."""
+    from sqlalchemy import func
 
     total = db.query(MarketingCompany).count()
+    unique_companies = db.query(func.count(func.distinct(MarketingCompany.company_key))).scalar() or 0
+
     by_call_status: dict[str, int] = {}
-    for status, _ in CALL_STATUS_CANONICAL:
-        cnt = db.query(MarketingCompany).filter(MarketingCompany.call_status == status).count()
-        if cnt > 0:
-            by_call_status[status] = cnt
+    for status_val, cnt in (
+        db.query(MarketingCompany.call_status, func.count(MarketingCompany.id))
+        .group_by(MarketingCompany.call_status)
+        .all()
+    ):
+        if status_val:
+            by_call_status[status_val] = int(cnt)
+
+    by_raw_call_status: dict[str, int] = {}
+    for raw_val, cnt in (
+        db.query(MarketingCompany.raw_call_status, func.count(MarketingCompany.id))
+        .group_by(MarketingCompany.raw_call_status)
+        .all()
+    ):
+        if raw_val:
+            by_raw_call_status[raw_val] = int(cnt)
 
     by_funnel: dict[str, int] = {}
     for stage in FUNNEL_STAGES:
@@ -283,7 +343,9 @@ def marketing_stats(user=Depends(get_current_user), db: Session = Depends(get_db
     return {
         "data_source": "database",
         "total_marketing_companies": total,
+        "unique_marketing_companies": unique_companies,
         "by_call_status": by_call_status,
+        "by_raw_call_status": by_raw_call_status,
         "by_funnel_stage": by_funnel,
         "by_sales_progress": by_progress,
         "deal_won": won,
@@ -318,12 +380,22 @@ def list_marketing_companies(
     call_status: str = "",
     funnel_stage: str = "",
     sales_progress: str = "",
+    category: str = "",
+    region: str = "",
+    deal_status: str = "",
+    source_file: str = "",
+    requirements_only: bool = False,
+    details_sent: str = "",
+    quotation_status: str = "",
+    follow_up_status: str = "",
+    sort: str = "recent",
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     user=Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """List MarketingCompany records from the imported workbook."""
+    from datetime import datetime
 
     query = db.query(MarketingCompany)
 
@@ -331,16 +403,50 @@ def list_marketing_companies(
         query = query.filter(
             MarketingCompany.company.ilike(f"%{q}%")
             | MarketingCompany.contact_name.ilike(f"%{q}%")
+            | MarketingCompany.phone.ilike(f"%{q}%")
+            | MarketingCompany.email.ilike(f"%{q}%")
         )
     if call_status:
-        query = query.filter(MarketingCompany.call_status == call_status)
+        query = query.filter(
+            MarketingCompany.call_status.ilike(f"%{call_status}%")
+            | MarketingCompany.raw_call_status.ilike(f"%{call_status}%")
+        )
     if funnel_stage:
         query = query.filter(MarketingCompany.funnel_stage == funnel_stage)
     if sales_progress:
         query = query.filter(MarketingCompany.sales_progress == sales_progress)
+    if category:
+        query = query.filter(MarketingCompany.category.ilike(f"%{category}%"))
+    if region:
+        query = query.filter(MarketingCompany.region.ilike(f"%{region}%"))
+    if deal_status:
+        query = query.filter(MarketingCompany.deal_status == deal_status)
+    if source_file:
+        query = query.filter(MarketingCompany.source_file.ilike(f"%{source_file}%"))
+    if requirements_only:
+        query = query.filter(MarketingCompany.requirements != "")
+    if details_sent:
+        query = query.filter(MarketingCompany.details_sent.ilike(f"%{details_sent}%"))
+    if quotation_status:
+        query = query.filter(MarketingCompany.quotation_status.ilike(f"%{quotation_status}%"))
+    if follow_up_status == "due":
+        today = datetime.now().date().isoformat()
+        query = query.filter(MarketingCompany.follow_up_date != "", MarketingCompany.follow_up_date <= today)
+    elif follow_up_status == "upcoming":
+        today = datetime.now().date().isoformat()
+        query = query.filter(MarketingCompany.follow_up_date > today)
+    elif follow_up_status == "completed":
+        query = query.filter(MarketingCompany.follow_up_completed_at != "")
+
+    order_clause = {
+        "company": MarketingCompany.company.asc(),
+        "follow_up": MarketingCompany.follow_up_date.asc(),
+        "progress": MarketingCompany.sales_progress.asc(),
+        "updated": MarketingCompany.updated_at.desc(),
+    }.get(sort, MarketingCompany.id.desc())
 
     total = query.count()
-    items = query.order_by(MarketingCompany.id.desc()).offset(offset).limit(limit).all()
+    items = query.order_by(order_clause).offset(offset).limit(limit).all()
 
     return {
         "data_source": "database",
@@ -354,8 +460,19 @@ def list_marketing_companies(
                 "contact_name": mc.contact_name,
                 "phone": mc.phone,
                 "email": mc.email,
+                "address": getattr(mc, "address", ""),
                 "category": mc.category,
+                "region": getattr(mc, "region", ""),
                 "call_status": mc.call_status,
+                "raw_call_status": getattr(mc, "raw_call_status", "") or mc.call_status,
+                "requirements": mc.requirements,
+                "details_sent": getattr(mc, "details_sent", ""),
+                "whatsapp_status": getattr(mc, "whatsapp_status", ""),
+                "quotation_status": getattr(mc, "quotation_status", ""),
+                "last_activity_at": str(mc.last_activity_at) if mc.last_activity_at else None,
+                "last_channel": mc.last_channel,
+                "last_status": mc.last_status,
+                "follow_up_date": mc.follow_up_date,
                 "funnel_stage": mc.funnel_stage,
                 "sales_progress": mc.sales_progress,
                 "deal_status": mc.deal_status,

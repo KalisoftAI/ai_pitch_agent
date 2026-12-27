@@ -848,7 +848,8 @@ def _upsert_rows_enhanced(
 
             phone, phone_key = _normalise_phone(row.get("phone"))
             email = normalize_email(_clip(row.get("email"), 320))[:320]
-            call_status = _normalise_call_status(row.get("call_status"))
+            raw_status = _cell(row.get("call_status"))[:255]
+            call_status = _normalise_call_status(raw_status)
             requirements = _clip(row.get("requirements"), 100_000)
             category = _clip(row.get("category"), 255)
             contact_name = _clip(row.get("contact_name"), 255)
@@ -861,6 +862,12 @@ def _upsert_rows_enhanced(
                 "email": email,
                 "category": category,
                 "call_status": call_status[: limits["call_status"]],
+                "raw_call_status": raw_status,
+                "address": _clip(row.get("address"), 2000),
+                "region": _clip(row.get("region"), 128),
+                "details_sent": _clip(row.get("details_sent"), 255),
+                "whatsapp_status": _clip(row.get("whatsapp_status"), 128),
+                "quotation_status": _clip(row.get("quotation_status"), 128),
                 "requirements": requirements,
                 "source_sheet": source_sheet,
                 "next_action": _clip(row.get("next_action"), limits["next_action"]),

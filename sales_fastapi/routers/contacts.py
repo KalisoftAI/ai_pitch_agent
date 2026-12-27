@@ -13,14 +13,16 @@ from fastapi import (
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from ..contact_validation import normalize_email
 from ..config import settings
 from ..database import get_db
 from ..governance.audit import log_event
 from ..importer import normalise_record, records_from_bytes
-from ..models import Contact, User
+from ..models import Contact, MarketingCompany, User
 from ..schemas import ContactCreate, ContactOut, ContactUpdate
 from ..security import get_current_user
 from ..services import GCSStorage, classify_contact
+from ..unified_contacts import _norm_name_key, _norm_phone_10, build_unified_contacts
 
 router = APIRouter(prefix="/contacts", tags=["contacts"])
 
@@ -72,15 +74,34 @@ def create_contact(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    norm_email = normalize_email(payload.email)
+    norm_phone = _norm_phone_10(payload.phone)
+    storage_email = norm_email
+    if not storage_email:
+        slug = norm_phone or _norm_name_key(payload.company or payload.name).replace(" ", "-")[:40] or "contact"
+        storage_email = f"{slug}@placeholder.local"
+
     existing = (
-        db.query(Contact).filter(Contact.user_id == user.id, Contact.email == payload.email).first()
+        db.query(Contact).filter(Contact.user_id == user.id, Contact.email == storage_email).first()
     )
     if existing:
-        raise HTTPException(status_code=409, detail="Contact with this email already exists")
+        raise HTTPException(
+            status_code=409,
+            detail=f"Duplicate contact: email already exists (ID #{existing.id}: {existing.name or existing.company or existing.email})",
+        )
+    if norm_phone:
+        for row in db.query(Contact).filter(Contact.user_id == user.id, Contact.phone != "").all():
+            if _norm_phone_10(row.phone) == norm_phone:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Duplicate contact: phone already exists (ID #{row.id}: {row.name or row.company or row.phone})",
+                )
 
-    data = payload.model_dump()
+    data = payload.model_dump(exclude={"link_to_marketing", "category", "region"})
+    data["email"] = storage_email
+    data["phone"] = (payload.phone or "").strip()
     # Auto-segregate anything the caller did not explicitly set.
-    verdict = classify_contact(payload.email, payload.context or payload.notes)
+    verdict = classify_contact(storage_email, payload.context or payload.notes)
     data["domain"] = data.get("domain") or verdict["domain"]
     data["intent"] = data.get("intent") or verdict["intent"]
 
@@ -88,6 +109,33 @@ def create_contact(
     db.add(contact)
     db.commit()
     db.refresh(contact)
+
+    # Optional linking to MarketingCompany when requested
+    if payload.link_to_marketing and (payload.company or payload.name or norm_phone):
+        ckey = _norm_name_key(payload.company or payload.name)
+        if ckey:
+            mc = (
+                db.query(MarketingCompany)
+                .filter(MarketingCompany.user_id == user.id, MarketingCompany.company_key == ckey)
+                .first()
+            )
+            if mc is None:
+                mc = MarketingCompany(
+                    user_id=user.id,
+                    company=(payload.company or payload.name).strip()[:255],
+                    company_key=ckey[:255],
+                    contact_name=(payload.name or "").strip()[:255],
+                    phone=(payload.phone or "").strip()[:255],
+                    phone_key=norm_phone[:32],
+                    email=norm_email[:320],
+                    category=(payload.category or payload.intent or "").strip()[:255],
+                    region=(payload.region or "").strip()[:128],
+                    address=(payload.address or "").strip(),
+                    source_file="manual_contact",
+                    source_sheet="manual",
+                )
+                db.add(mc)
+                db.commit()
 
     # Best-effort mirror into GCS (never blocks the API response on failure).
     path = contact.gcs_path or f"{settings.GCS_PATH_CONTACTS}/users/{user.id}/{contact.id}.json"
@@ -137,6 +185,42 @@ def contact_stats(
         "by_intent": group(Contact.intent),
         "by_source": group(Contact.source),
     }
+
+
+@router.get("/unified")
+def unified_contacts(
+    view: str = Query(default="all"),
+    q: str = Query(default=""),
+    category: str = Query(default=""),
+    region: str = Query(default=""),
+    call_status: str = Query(default=""),
+    source_file: str = Query(default=""),
+    limit: int = Query(default=100, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    return build_unified_contacts(
+        db,
+        user,
+        view=view,
+        q=q,
+        category=category,
+        region=region,
+        call_status=call_status,
+        source_file=source_file,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/unified/stats")
+def unified_contact_stats(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    data = build_unified_contacts(db, user, view="all", limit=1, offset=0)
+    return data["stats"]
 
 
 @router.get("/{contact_id}", response_model=ContactOut)

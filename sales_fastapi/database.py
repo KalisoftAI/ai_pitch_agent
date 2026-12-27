@@ -146,6 +146,13 @@ def _ensure_columns() -> None:
             ("last_activity_at", "TIMESTAMP"),
             ("last_channel", "VARCHAR(32) DEFAULT ''"),
             ("last_status", "VARCHAR(32) DEFAULT ''"),
+            # Preserved workbook status and extended marketing fields.
+            ("raw_call_status", "VARCHAR(255) DEFAULT ''"),
+            ("address", "TEXT DEFAULT ''"),
+            ("region", "VARCHAR(128) DEFAULT ''"),
+            ("details_sent", "VARCHAR(255) DEFAULT ''"),
+            ("whatsapp_status", "VARCHAR(128) DEFAULT ''"),
+            ("quotation_status", "VARCHAR(128) DEFAULT ''"),
         ):
             if column not in cols:
                 with engine.begin() as conn:

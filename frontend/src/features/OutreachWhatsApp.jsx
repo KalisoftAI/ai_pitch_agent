@@ -76,6 +76,7 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   // ---- existing data state (unchanged contracts) ----
   const [status, setStatus] = useState(null);
   const [waStatus, setWaStatus] = useState(null);
+  const [flowQuota, setFlowQuota] = useState(null);
   const [integration, setIntegration] = useState("existing");
   const [integrationBusy, setIntegrationBusy] = useState(false);
   const [templates, setTemplates] = useState([]);
@@ -149,7 +150,7 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
   const loadAll = async () => {
     setBusy(true);
     try {
-      const [s, t, r, c, p, camp, dash, waS, integ, msgs] = await Promise.all([
+      const [s, t, r, c, p, camp, dash, waS, integ, msgs, fQuota] = await Promise.all([
         request("/status").catch(() => null),
         request("/templates"),
         request("/rates"),
@@ -160,8 +161,10 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
         wa("/status").catch(() => null),
         wa("/integration").catch(() => null),
         wa("/messages?limit=12").catch(() => []),
+        request("/whatsapp-flow/status").catch(() => null),
       ]);
       setStatus(s);
+      setFlowQuota(fQuota?.quota || null);
       setTemplates(Array.isArray(t) ? t : []);
       setRates(Array.isArray(r?.items) ? r.items : Array.isArray(r) ? r : []);
       setContacts(Array.isArray(c) ? c : []);
@@ -414,6 +417,12 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
       : (baileysGateway?.connection === "connecting" || qrBusy) ? "Connecting" : "Disconnected";
   const connectedNumber = baileysGateway?.me?.number || baileysGateway?.me?.id || "";
   const connectionTone = connectionState === "Connected" ? "success" : connectionState === "Error" ? "error" : "warn";
+  const dailyCap = Number(flowQuota?.cap ?? flowQuota?.daily_cap ?? waStatus?.daily_cap ?? status?.daily_cap ?? 49);
+  const sentToday = Number(flowQuota?.sent ?? flowQuota?.sent_today ?? waStatus?.sent_today ?? status?.sent_today ?? 0);
+  const remainingQuota = Math.max(0, Number(flowQuota?.remaining ?? flowQuota?.remaining_today ?? (dailyCap - sentToday)));
+  const transportBanner = baileysConnected
+    ? "Automated Sidecar Connected"
+    : "Assisted (wa.me) Ready — Automated Sidecar Offline";
   const uptimeText = baileysGateway?.uptimeSeconds
     ? `Session active for ${Math.max(1, Math.floor(Number(baileysGateway.uptimeSeconds) / 60))} min`
     : "";
@@ -673,11 +682,15 @@ export function OutreachWhatsApp({ onNotice, handoff }) {
 
   const Overview = () => (
     <div className="wx-stack">
+      <div className="wa-status-banner info" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+        <span><b>{transportBanner}</b>{!baileysConnected ? " · Copy & Open (wa.me) assisted sending remains active." : ""}</span>
+        <Badge tone={remainingQuota > 0 ? "success" : "error"}>Daily Quota: {remainingQuota} / {dailyCap} remaining ({sentToday} sent today)</Badge>
+      </div>
       <div className="wx-kpis">
-        <div className="wx-kpi"><small>Connection status</small><b>{connectionShort}</b><span>{selectedBaileys ? "WhatsApp Web (Baileys)" : "Existing WhatsApp"}</span></div>
-        <div className="wx-kpi"><small>Messages sent</small><b>{totals.sent || 0}</b><span>campaign messages sent</span></div>
-        <div className="wx-kpi"><small>Pending messages</small><b>{totals.pending || campaigns.filter((c) => c.status === "pending_review" || c.status === "approved").length || 0}</b><span>review / queued</span></div>
-        <div className="wx-kpi"><small>Failed messages</small><b>{totals.failed || 0}</b><span>delivery failures</span></div>
+        <div className="wx-kpi"><small>Connection status</small><b>{connectionShort}</b><span>{transportBanner}</span></div>
+        <div className="wx-kpi"><small>Remaining daily quota</small><b>{remainingQuota} / {dailyCap}</b><span>{sentToday} sent today</span></div>
+        <div className="wx-kpi"><small>Messages sent (total)</small><b>{totals.sent || 0}</b><span>campaign messages sent</span></div>
+        <div className="wx-kpi"><small>Pending / Failed</small><b>{totals.pending || campaigns.filter((c) => c.status === "pending_review" || c.status === "approved").length || 0} / {totals.failed || 0}</b><span>queued / failures</span></div>
       </div>
 
       <div className="wx-actions">
