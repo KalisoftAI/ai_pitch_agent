@@ -1,11 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..database import get_db
+from ..governance.audit import log_event
 from ..mail_sync import cleanup_retention, get_state, sync_connection
 from ..models import (
     Campaign,
@@ -32,6 +34,7 @@ from ..schemas import (
 from ..security import decrypt_secret, encrypt_secret, get_current_user, require_admin
 from ..services import (
     EmailExtractor,
+    GCSStorage,
     MailSender,
     check_smtp_connection,
     compact_text,
@@ -243,6 +246,256 @@ def send_mail(
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"SMTP error: {exc}") from exc
     return result
+
+
+STRETCH_CATALOG_BUCKET = "kalika_enterprises"
+STRETCH_CATALOG_BLOB = "docs/Kalika_enterprise_catalog.pdf"
+STRETCH_CATALOG_FILENAME = "Kalika_Enterprise_Stretch_Film_Catalog.pdf"
+STRETCH_CATALOG_SUBJECT = "Stretch Film Product Profile & Catalog | Kalika Enterprises"
+STRETCH_CATALOG_BODY = (
+    "Dear {{company_name}} Team,\n\n"
+    "Greetings from Kalika Enterprises!\n\n"
+    "We are pleased to introduce Kalika Enterprises as a manufacturer and supplier of "
+    "Stretch Film packaging solutions.\n\n"
+    "We would like to share our product profile and catalog for your reference. "
+    "Please find our Stretch Film catalog attached to this email.\n\n"
+    "We would appreciate the opportunity to understand your packaging requirements and "
+    "explore a potential business association.\n\n"
+    "Please feel free to contact us for product specifications, pricing, and bulk order inquiries.\n\n"
+    "Looking forward to hearing from you.\n\n"
+    "Best Regards,\n"
+    "Kalika Enterprises"
+)
+
+
+class SendCatalogIn(BaseModel):
+    company_name: str = Field(..., min_length=1, max_length=255)
+    to: str = Field(..., min_length=3, max_length=320)
+    subject: str = Field(default=STRETCH_CATALOG_SUBJECT, min_length=1, max_length=500)
+    body: str = Field(default="", max_length=20000)
+    sender_key: str = Field(default="")
+
+
+def _resolve_catalog_sender(db: Session, user: User, sender_key: str = "") -> tuple[str, str, str, int]:
+    """Resolve SMTP host/port/user/password from configured sender or user's EmailConnection."""
+    if sender_key:
+        org = settings.gmail_organization(user.email, user.domain)
+        try:
+            addr, pw = settings.gmail_credentials_for_key(org, sender_key)
+            if addr and pw:
+                return (
+                    (settings.SMTP_HOST or "smtp.gmail.com").strip(),
+                    int(settings.SMTP_PORT or 587),
+                    addr,
+                    pw,
+                )
+        except ValueError:
+            pass
+    try:
+        addr, pw, _ih, sh, _ip, sp = _default_connection_credentials(user)
+        return sh, sp, addr, pw
+    except ValueError:
+        pass
+    # Fallback to Kalika official profile or user's saved EmailConnection
+    addr, pw = settings.gmail_credentials("kalika")
+    if addr and pw:
+        return (
+            (settings.SMTP_HOST or "smtp.gmail.com").strip(),
+            int(settings.SMTP_PORT or 587),
+            addr,
+            pw,
+        )
+    conn = (
+        db.query(EmailConnection)
+        .filter(EmailConnection.user_id == user.id)
+        .order_by(EmailConnection.id.desc())
+        .first()
+    )
+    if conn is not None:
+        return conn.smtp_host, conn.smtp_port, conn.email_address, decrypt_secret(conn.secret_encrypted)
+    raise HTTPException(status_code=503, detail="No configured SMTP sender credentials found")
+
+
+def _fetch_stretch_catalog_pdf() -> tuple[bytes, int]:
+    """Verify and download gs://kalika_enterprises/docs/Kalika_enterprise_catalog.pdf."""
+    gcs = GCSStorage(bucket_name=STRETCH_CATALOG_BUCKET)
+    if not gcs.available or gcs._client is None:
+        raise HTTPException(
+            status_code=503,
+            detail="GCS is not available or not authenticated to fetch the catalog PDF.",
+        )
+    try:
+        blob = gcs._client.bucket(STRETCH_CATALOG_BUCKET).blob(STRETCH_CATALOG_BLOB)
+        if not blob.exists():
+            raise HTTPException(
+                status_code=404,
+                detail=f"Catalog PDF not found at gs://{STRETCH_CATALOG_BUCKET}/{STRETCH_CATALOG_BLOB}",
+            )
+        raw = blob.download_as_bytes()
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(
+            status_code=502,
+            detail=f"Failed to read catalog PDF from GCS: {type(exc).__name__}: {exc}",
+        ) from exc
+    if not raw:
+        raise HTTPException(status_code=502, detail="Catalog PDF fetched from GCS is empty")
+    return raw, len(raw)
+
+
+@router.get("/stretch-film-catalog")
+def get_stretch_film_catalog_info(user: User = Depends(get_current_user)):
+    """Return default Stretch Film catalog template and live GCS attachment availability."""
+    gcs = GCSStorage(bucket_name=STRETCH_CATALOG_BUCKET)
+    available = False
+    size_bytes = 0
+    error = ""
+    if not gcs.available or gcs._client is None:
+        error = "GCS is not available or not authenticated."
+    else:
+        try:
+            blob = gcs._client.bucket(STRETCH_CATALOG_BUCKET).blob(STRETCH_CATALOG_BLOB)
+            if blob.exists():
+                blob.reload()
+                available = True
+                size_bytes = int(blob.size or 0)
+            else:
+                error = f"File missing at gs://{STRETCH_CATALOG_BUCKET}/{STRETCH_CATALOG_BLOB}"
+        except Exception as exc:  # noqa: BLE001
+            error = f"GCS check failed: {type(exc).__name__}: {exc}"
+
+    return {
+        "default_subject": STRETCH_CATALOG_SUBJECT,
+        "default_body": STRETCH_CATALOG_BODY,
+        "attachment_filename": STRETCH_CATALOG_FILENAME,
+        "gcs_uri": f"gs://{STRETCH_CATALOG_BUCKET}/{STRETCH_CATALOG_BLOB}",
+        "attachment_available": available,
+        "size_bytes": size_bytes,
+        "error": error,
+    }
+
+
+@router.post("/send-catalog")
+def send_stretch_film_catalog(
+    payload: SendCatalogIn,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Send the Stretch Film Product Profile & Catalog email with GCS PDF attached."""
+    from datetime import datetime, timezone
+    from ..contact_validation import normalize_email, valid_email
+    from ..models import Contact, MarketingCompany
+    from ..sales_activity import invalidate_summary_cache, record_activity
+    from ..unified_contacts import _norm_name_key
+
+    company_name = payload.company_name.strip()
+    if not company_name:
+        raise HTTPException(status_code=422, detail="Company Name is required")
+
+    recipient = normalize_email(payload.to)
+    if not valid_email(recipient):
+        raise HTTPException(status_code=422, detail="Please enter a valid Company Email Address")
+
+    subject = (payload.subject or STRETCH_CATALOG_SUBJECT).strip()
+    raw_body = (payload.body or STRETCH_CATALOG_BODY).strip()
+    rendered_body = raw_body.replace("{{company_name}}", company_name)
+
+    smtp_host, smtp_port, from_addr, smtp_pw = _resolve_catalog_sender(db, user, payload.sender_key)
+    pdf_bytes, pdf_size = _fetch_stretch_catalog_pdf()
+
+    sender = MailSender(smtp_host, smtp_port, from_addr, smtp_pw)
+    try:
+        result = sender.send(
+            recipient,
+            subject,
+            rendered_body,
+            from_email=from_addr,
+            attachments=[(STRETCH_CATALOG_FILENAME, pdf_bytes, "application/pdf")],
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=502, detail=f"Email sending failed: {exc}") from exc
+
+    message_id = str(result.get("message_id") or "")
+    sent_at = datetime.now(timezone.utc).isoformat()
+
+    # Link to existing contact/company if present (never create duplicates)
+    ckey = _norm_name_key(company_name)
+    linked_mc = (
+        db.query(MarketingCompany)
+        .filter(
+            (MarketingCompany.email == recipient) | (MarketingCompany.company_key == ckey)
+        )
+        .first()
+    )
+    linked_contact = (
+        db.query(Contact)
+        .filter(Contact.email == recipient)
+        .first()
+    )
+    linked_id = linked_mc.id if linked_mc else (linked_contact.id if linked_contact else 0)
+    linked_key = linked_mc.company_key if linked_mc else ckey
+
+    detail_payload = (
+        f"Type: Stretch Film Catalog | Company: {company_name} | "
+        f"To: {recipient} | Subject: {subject} | "
+        f"Attachment: {STRETCH_CATALOG_FILENAME} ({pdf_size} bytes) | "
+        f"Message-ID: {message_id}"
+    )
+    record_activity(
+        db,
+        user.id,
+        activity_type="email",
+        event="stretch_film_catalog_sent",
+        contact_id=linked_id,
+        company_key=linked_key,
+        channel="email",
+        outcome="sent",
+        source_ref=message_id,
+        detail=detail_payload,
+    )
+    log_event(
+        db,
+        action="email.send_stretch_film_catalog",
+        actor_user_id=user.id,
+        resource_type="email",
+        resource_id=message_id or recipient,
+        tenant_id=user.domain,
+        ip_address=request.client.host if request.client else "",
+        detail={
+            "company_name": company_name,
+            "recipient_email": recipient,
+            "subject": subject,
+            "email_type": "Stretch Film Catalog",
+            "attachment_name": STRETCH_CATALOG_FILENAME,
+            "attachment_bytes": pdf_size,
+            "sent_at": sent_at,
+            "status": "sent",
+            "message_id": message_id,
+            "linked_marketing_company_id": linked_mc.id if linked_mc else None,
+            "linked_contact_id": linked_contact.id if linked_contact else None,
+        },
+        commit=True,
+    )
+    invalidate_summary_cache()
+
+    return {
+        "ok": True,
+        "sent": True,
+        "from": from_addr,
+        "to": recipient,
+        "company_name": company_name,
+        "subject": subject,
+        "email_type": "Stretch Film Catalog",
+        "attachment_name": STRETCH_CATALOG_FILENAME,
+        "attachment_bytes": pdf_size,
+        "sent_at": sent_at,
+        "status": "sent",
+        "message_id": message_id,
+        "linked_marketing_company_id": linked_mc.id if linked_mc else None,
+        "linked_contact_id": linked_contact.id if linked_contact else None,
+    }
 
 
 # ---------------------------------------------------------------------------

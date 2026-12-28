@@ -13,21 +13,41 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 
 from ..database import get_db
-from ..models import MarketingCompany, Contact, JourneyEvent
+from ..engagement_excel import (
+    TARGET_FIELDS,
+    build_row_fingerprint,
+    compute_sha256,
+    extract_rows_from_sheet,
+    inspect_and_validate_rows,
+    normalize_activity_type,
+    parse_excel_bytes,
+    parse_flexible_date,
+    suggest_column_mapping,
+)
+from ..models import Contact, JourneyEvent, MarketingCompany, SyncRun
 from ..routers.enhanced_import import (
     CALL_STATUS_CANONICAL,
     FUNNEL_STAGES,
     SALES_PROGRESS,
 )
+from ..routers.marketing_companies import (
+    _invalidate_stats_cache,
+    _normalise_call_status,
+    _normalise_company_key,
+    _normalise_phone,
+)
+from ..sales_activity import invalidate_summary_cache, parse_occurred_at, record_activity
 from ..security import get_current_user
 from ..services import GCSStorage
-from ..sales_activity import invalidate_summary_cache
 
 router = APIRouter(prefix="/customer-engagement", tags=["customer-engagement"])
 
@@ -388,6 +408,7 @@ def list_marketing_companies(
     details_sent: str = "",
     quotation_status: str = "",
     follow_up_status: str = "",
+    quick_filter: str = "",
     sort: str = "recent",
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -395,8 +416,6 @@ def list_marketing_companies(
     db: Session = Depends(get_db),
 ):
     """List MarketingCompany records from the imported workbook."""
-    from datetime import datetime
-
     query = db.query(MarketingCompany)
 
     if q:
@@ -437,6 +456,33 @@ def list_marketing_companies(
         query = query.filter(MarketingCompany.follow_up_date > today)
     elif follow_up_status == "completed":
         query = query.filter(MarketingCompany.follow_up_completed_at != "")
+
+    if quick_filter:
+        today = datetime.now(timezone.utc).date().isoformat()
+        if quick_filter == "today_followups":
+            query = query.filter(MarketingCompany.follow_up_date == today)
+        elif quick_filter == "pending_followups":
+            query = query.filter(
+                MarketingCompany.follow_up_date != "",
+                MarketingCompany.follow_up_completed_at == "",
+            )
+        elif quick_filter == "overdue_followups":
+            query = query.filter(
+                MarketingCompany.follow_up_date != "",
+                MarketingCompany.follow_up_date < today,
+                MarketingCompany.follow_up_completed_at == "",
+            )
+        elif quick_filter == "interested":
+            query = query.filter(
+                MarketingCompany.call_status.ilike("%interested%")
+                | MarketingCompany.raw_call_status.ilike("%interested%")
+                | MarketingCompany.sales_progress.in_(["quote_sent", "rate_requested", "requirements_requested", "won"])
+            )
+        elif quick_filter == "catalog_shared":
+            query = query.filter(
+                (MarketingCompany.details_sent != "")
+                | MarketingCompany.sales_progress.in_(["catalog_sent", "video_sent"])
+            )
 
     order_clause = {
         "company": MarketingCompany.company.asc(),
@@ -484,3 +530,578 @@ def list_marketing_companies(
             for mc in items
         ],
     }
+
+
+class DailyActivityRequest(BaseModel):
+    company_id: int | None = None
+    company_name: str = ""
+    contact_person: str = ""
+    phone: str = ""
+    email: str = ""
+    activity_type: str = Field(default="Cold Call")
+    occurred_at: str = ""
+    status: str = ""
+    requirements: str = ""
+    product_interest: str = "Stretch Film"
+    discussion_notes: str = ""
+    next_follow_up_date: str = ""
+    sales_progress: str = ""
+    deal_status: str = ""
+    assigned_to: str = ""
+    category: str = ""
+    region: str = ""
+
+
+def _resolve_or_create_company(
+    db: Session,
+    user_id: int,
+    *,
+    company_id: int | None = None,
+    company_name: str = "",
+    contact_person: str = "",
+    phone: str = "",
+    email: str = "",
+    category: str = "",
+    region: str = "",
+    source_file: str = "Customer Engagement Desk",
+    source_sheet: str = "Daily Activity",
+) -> tuple[MarketingCompany, bool]:
+    """Find an existing MarketingCompany by ID/company_key/phone/email or create a new one."""
+    mc: MarketingCompany | None = None
+    created = False
+
+    if company_id:
+        mc = db.query(MarketingCompany).filter(MarketingCompany.id == company_id).first()
+    company_key = _normalise_company_key(company_name)
+    phone_key = _normalise_phone(phone)[1] if phone else ""
+
+    if not mc and company_key:
+        mc = db.query(MarketingCompany).filter(MarketingCompany.company_key == company_key).first()
+    if not mc and phone_key:
+        mc = db.query(MarketingCompany).filter(MarketingCompany.phone_key == phone_key).first()
+    if not mc and email:
+        mc = db.query(MarketingCompany).filter(MarketingCompany.email.ilike(email.strip())).first()
+
+    if not mc:
+        if not company_name.strip():
+            raise HTTPException(status_code=400, detail="company_name is required when creating a new company")
+        mc = MarketingCompany(
+            user_id=user_id,
+            company_key=company_key,
+            company=company_name.strip(),
+            contact_name=contact_person.strip(),
+            phone=phone.strip(),
+            phone_key=phone_key,
+            email=email.strip().lower(),
+            category=category.strip(),
+            region=region.strip(),
+            source_file=source_file,
+            source_sheet=source_sheet,
+        )
+        db.add(mc)
+        db.flush()
+        created = True
+    else:
+        # Blank-fill safe fields without overwriting existing manual values
+        if contact_person.strip() and not mc.contact_name:
+            mc.contact_name = contact_person.strip()
+        if phone.strip() and not mc.phone:
+            mc.phone = phone.strip()
+            mc.phone_key = phone_key
+        if email.strip() and not mc.email:
+            mc.email = email.strip().lower()
+        if category.strip() and not mc.category:
+            mc.category = category.strip()
+        if region.strip() and not mc.region:
+            mc.region = region.strip()
+
+    return mc, created
+
+
+def _apply_latest_snapshot(
+    mc: MarketingCompany,
+    *,
+    occurred_dt: datetime,
+    prev_last_activity_at: datetime | None,
+    activity_type_canon: str,
+    activity_label: str,
+    raw_status: str,
+    requirements: str,
+    next_follow_up_date: str,
+    sales_progress: str,
+    deal_status: str,
+    discussion_notes: str,
+) -> None:
+    """Update MarketingCompany's latest snapshot only when this activity is newer than or equal to prev_last_activity_at."""
+    occurred_naive = occurred_dt.replace(tzinfo=None)
+    last_naive = prev_last_activity_at.replace(tzinfo=None) if prev_last_activity_at else None
+    is_latest = last_naive is None or occurred_naive >= last_naive
+
+    if is_latest:
+        mc.last_activity_at = occurred_naive
+        mc.last_channel = activity_type_canon
+        if raw_status.strip():
+            norm_status = _normalise_call_status(raw_status)
+            mc.call_status = norm_status
+            mc.last_status = norm_status[:32]
+            if not (mc.raw_call_status or "").strip():
+                mc.raw_call_status = raw_status.strip()
+        if requirements.strip():
+            mc.requirements = requirements.strip()
+        if next_follow_up_date.strip():
+            mc.follow_up_date = next_follow_up_date.strip()
+            mc.follow_up_completed_at = ""
+        if sales_progress.strip():
+            mc.sales_progress = sales_progress.strip()
+        if deal_status.strip():
+            mc.deal_status = deal_status.strip()
+        if discussion_notes.strip():
+            mc.next_action = discussion_notes.strip()[:500]
+        if "catalog" in activity_label.lower() and not (mc.details_sent or "").strip():
+            mc.details_sent = "Catalog Shared"
+    elif last_naive is not None:
+        # Restore newer last_activity_at if record_activity touched it
+        mc.last_activity_at = last_naive
+
+
+@router.post("/activities")
+def create_daily_activity(
+    payload: DailyActivityRequest,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Record a date-wise daily customer engagement activity (append-only JourneyEvent + safe company snapshot)."""
+    mc, created = _resolve_or_create_company(
+        db,
+        user.id,
+        company_id=payload.company_id,
+        company_name=payload.company_name,
+        contact_person=payload.contact_person,
+        phone=payload.phone,
+        email=payload.email,
+        category=payload.category,
+        region=payload.region,
+    )
+
+    occurred_dt = parse_occurred_at(payload.occurred_at) if payload.occurred_at else datetime.now(timezone.utc)
+    activity_canon, activity_label = normalize_activity_type(payload.activity_type)
+    follow_up_iso = parse_flexible_date(payload.next_follow_up_date) or payload.next_follow_up_date.strip()
+    executive = (payload.assigned_to or getattr(user, "name", "") or getattr(user, "email", "") or "Team").strip()
+
+    meta = {
+        "company_id": mc.id,
+        "company_name": mc.company,
+        "contact_person": payload.contact_person.strip() or mc.contact_name,
+        "phone": payload.phone.strip() or mc.phone,
+        "email": payload.email.strip() or mc.email,
+        "activity_label": activity_label,
+        "raw_status": payload.status.strip(),
+        "requirements": payload.requirements.strip(),
+        "product_interest": payload.product_interest.strip(),
+        "discussion_notes": payload.discussion_notes.strip(),
+        "next_follow_up_date": follow_up_iso,
+        "sales_progress": payload.sales_progress.strip(),
+        "deal_status": payload.deal_status.strip(),
+        "assigned_to": executive,
+    }
+
+    prev_last = mc.last_activity_at
+    detail_parts = [p for p in [payload.requirements.strip(), payload.discussion_notes.strip()] if p]
+    je = record_activity(
+        db,
+        user.id,
+        activity_type=activity_canon,
+        event=activity_label,
+        company_key=mc.company_key,
+        channel=activity_canon,
+        outcome=payload.status.strip()[:64],
+        executive=executive,
+        occurred_at=occurred_dt,
+        detail=" — ".join(detail_parts)[:1000],
+        meta=meta,
+        stage=payload.sales_progress.strip() or mc.sales_progress or "",
+        customer_type="lead",
+    )
+
+    _apply_latest_snapshot(
+        mc,
+        occurred_dt=occurred_dt,
+        prev_last_activity_at=prev_last,
+        activity_type_canon=activity_canon,
+        activity_label=activity_label,
+        raw_status=payload.status,
+        requirements=payload.requirements,
+        next_follow_up_date=follow_up_iso,
+        sales_progress=payload.sales_progress,
+        deal_status=payload.deal_status,
+        discussion_notes=payload.discussion_notes,
+    )
+
+    db.commit()
+    db.refresh(mc)
+    db.refresh(je)
+    _invalidate_stats_cache()
+    invalidate_summary_cache()
+
+    return {
+        "ok": True,
+        "company_created": created,
+        "company": {
+            "id": mc.id,
+            "company": mc.company,
+            "contact_name": mc.contact_name,
+            "phone": mc.phone,
+            "email": mc.email,
+            "call_status": mc.call_status,
+            "raw_call_status": mc.raw_call_status,
+            "requirements": mc.requirements,
+            "follow_up_date": mc.follow_up_date,
+            "sales_progress": mc.sales_progress,
+            "deal_status": mc.deal_status,
+        },
+        "activity": {
+            "id": je.id,
+            "activity_type": activity_label,
+            "status": payload.status.strip(),
+            "requirements": payload.requirements.strip(),
+            "product_interest": payload.product_interest.strip(),
+            "discussion_notes": payload.discussion_notes.strip(),
+            "next_follow_up_date": follow_up_iso,
+            "sales_progress": payload.sales_progress.strip(),
+            "assigned_to": executive,
+            "occurred_at": je.occurred_at.isoformat() if je.occurred_at else None,
+        },
+    }
+
+
+@router.get("/companies/{company_id}/history")
+def get_company_engagement_history(
+    company_id: int,
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return chronological date-wise engagement history for a MarketingCompany."""
+    mc = db.query(MarketingCompany).filter(MarketingCompany.id == company_id).first()
+    if not mc:
+        raise HTTPException(status_code=404, detail="Marketing company not found")
+
+    events = (
+        db.query(JourneyEvent)
+        .filter(JourneyEvent.company_key == mc.company_key)
+        .order_by(JourneyEvent.occurred_at.desc(), JourneyEvent.id.desc())
+        .limit(200)
+        .all()
+    )
+
+    timeline = []
+    for ev in events:
+        meta = ev.meta or {}
+        timeline.append({
+            "id": ev.id,
+            "occurred_at": ev.occurred_at.isoformat() if ev.occurred_at else (ev.created_at.isoformat() if ev.created_at else None),
+            "activity_type": meta.get("activity_label") or ev.event or ev.activity_type,
+            "channel": ev.channel or ev.activity_type,
+            "status": meta.get("raw_status") or ev.outcome or "",
+            "requirements": meta.get("requirements") or "",
+            "product_interest": meta.get("product_interest") or "",
+            "discussion_notes": meta.get("discussion_notes") or ev.detail or "",
+            "next_follow_up_date": meta.get("next_follow_up_date") or "",
+            "sales_progress": meta.get("sales_progress") or ev.stage or "",
+            "assigned_to": meta.get("assigned_to") or ev.executive or "",
+            "source_ref": ev.source_ref or "",
+        })
+
+    return {
+        "company": {
+            "id": mc.id,
+            "company": mc.company,
+            "contact_name": mc.contact_name,
+            "phone": mc.phone,
+            "email": mc.email,
+            "category": mc.category,
+            "region": mc.region,
+            "call_status": mc.call_status,
+            "raw_call_status": mc.raw_call_status or mc.call_status,
+            "requirements": mc.requirements,
+            "details_sent": mc.details_sent,
+            "quotation_status": mc.quotation_status,
+            "follow_up_date": mc.follow_up_date,
+            "sales_progress": mc.sales_progress,
+            "deal_status": mc.deal_status,
+            "source_file": mc.source_file,
+            "source_sheet": mc.source_sheet,
+        },
+        "total_activities": len(timeline),
+        "timeline": timeline,
+    }
+
+
+@router.post("/excel/inspect")
+async def inspect_engagement_excel(
+    file: UploadFile = File(...),
+    sheet_name: str = Form(default=""),
+    mapping_json: str = Form(default=""),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Parse an uploaded .xlsx/.xls file, suggest column mapping, validate rows, and preview Tier 1/2/3 matches."""
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    filename = file.filename or "upload.xlsx"
+    file_sha256 = compute_sha256(raw_bytes)
+
+    try:
+        sheets = parse_excel_bytes(raw_bytes, filename)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse Excel workbook: {exc}") from exc
+
+    sheet_names = list(sheets.keys())
+    if not sheet_names:
+        raise HTTPException(status_code=400, detail="Workbook has no non-empty sheets")
+
+    selected_sheet = sheet_name if sheet_name in sheets else sheet_names[0]
+    headers, records = extract_rows_from_sheet(sheets[selected_sheet])
+
+    suggested_mapping = suggest_column_mapping(headers)
+    active_mapping = dict(suggested_mapping)
+    if mapping_json.strip():
+        try:
+            override = json.loads(mapping_json)
+            if isinstance(override, dict):
+                active_mapping.update({k: v for k, v in override.items() if isinstance(v, str)})
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid mapping_json: {exc}") from exc
+
+    inspection = inspect_and_validate_rows(
+        db,
+        user.id,
+        records,
+        active_mapping,
+        file_sha256=file_sha256,
+    )
+
+    return {
+        "filename": filename,
+        "file_sha256": file_sha256,
+        "sheet_names": sheet_names,
+        "selected_sheet": selected_sheet,
+        "headers": headers,
+        "target_fields": TARGET_FIELDS,
+        "suggested_mapping": suggested_mapping,
+        "active_mapping": active_mapping,
+        **inspection,
+    }
+
+
+@router.post("/excel/commit")
+async def commit_engagement_excel(
+    file: UploadFile = File(...),
+    sheet_name: str = Form(default=""),
+    mapping_json: str = Form(default="{}"),
+    resolutions_json: str = Form(default="{}"),
+    skip_duplicate_activities: bool = Form(default=True),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Commit mapped Excel rows into MarketingCompany + JourneyEvent with duplicate protection and SyncRun audit."""
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty")
+
+    filename = file.filename or "upload.xlsx"
+    file_sha256 = compute_sha256(raw_bytes)
+
+    try:
+        sheets = parse_excel_bytes(raw_bytes, filename)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Could not parse Excel workbook: {exc}") from exc
+
+    sheet_names = list(sheets.keys())
+    if not sheet_names:
+        raise HTTPException(status_code=400, detail="Workbook has no non-empty sheets")
+
+    selected_sheet = sheet_name if sheet_name in sheets else sheet_names[0]
+    headers, records = extract_rows_from_sheet(sheets[selected_sheet])
+
+    try:
+        mapping = json.loads(mapping_json) if mapping_json.strip() else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid mapping_json: {exc}") from exc
+    if not mapping:
+        mapping = suggest_column_mapping(headers)
+
+    try:
+        resolutions = json.loads(resolutions_json) if resolutions_json.strip() else {}
+    except json.JSONDecodeError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid resolutions_json: {exc}") from exc
+
+    inspection = inspect_and_validate_rows(db, user.id, records, mapping, file_sha256=file_sha256)
+
+    run = SyncRun(
+        job="customer_engagement_excel_import",
+        status="running",
+        started_at=datetime.now(timezone.utc),
+    )
+    db.add(run)
+    db.flush()
+
+    summary = {
+        "filename": filename,
+        "sheet_name": selected_sheet,
+        "file_sha256": file_sha256,
+        "total_rows": inspection["counts"]["total_rows"],
+        "companies_created": 0,
+        "companies_matched": 0,
+        "activities_logged": 0,
+        "duplicates_skipped": 0,
+        "ambiguous_skipped": 0,
+        "invalid_skipped": 0,
+    }
+
+    for row in inspection["rows"]:
+        if row["errors"]:
+            summary["invalid_skipped"] += 1
+            continue
+        if skip_duplicate_activities and row["is_duplicate_activity"]:
+            summary["duplicates_skipped"] += 1
+            continue
+
+        row_key = str(row["row_number"])
+        resolution = resolutions.get(row_key)
+        target_company_id: int | None = None
+
+        if row["match_tier"] in ("exact", "same_company_new_contact") and row["matched_company"]:
+            target_company_id = row["matched_company"]["id"]
+        elif row["match_tier"] == "ambiguous":
+            if isinstance(resolution, dict):
+                action = resolution.get("action")
+                if action == "link" and resolution.get("company_id"):
+                    target_company_id = int(resolution["company_id"])
+                elif action == "new":
+                    target_company_id = None
+                else:
+                    summary["ambiguous_skipped"] += 1
+                    continue
+            else:
+                summary["ambiguous_skipped"] += 1
+                continue
+
+        norm = row["normalized"]
+        mc, created = _resolve_or_create_company(
+            db,
+            user.id,
+            company_id=target_company_id,
+            company_name=norm["company_name"],
+            contact_person=norm["contact_person"],
+            phone=norm["phone"],
+            email=norm["email"],
+            category=norm["category"],
+            region=norm["region"],
+            source_file=filename,
+            source_sheet=selected_sheet,
+        )
+        if created:
+            summary["companies_created"] += 1
+        else:
+            summary["companies_matched"] += 1
+
+        occurred_dt = parse_occurred_at(norm["activity_date"])
+        activity_canon, activity_label = normalize_activity_type(norm["activity_type"])
+        executive = (norm["assigned_to"] or getattr(user, "name", "") or getattr(user, "email", "") or "Excel Import").strip()
+
+        meta = {
+            "company_id": mc.id,
+            "company_name": mc.company,
+            "contact_person": norm["contact_person"] or mc.contact_name,
+            "phone": norm["phone"] or mc.phone,
+            "email": norm["email"] or mc.email,
+            "activity_label": activity_label,
+            "raw_status": norm["raw_call_status"],
+            "requirements": norm["requirements"],
+            "product_interest": norm["product_interest"],
+            "discussion_notes": norm["remarks"],
+            "next_follow_up_date": norm["next_follow_up_date"],
+            "sales_progress": norm["sales_progress"],
+            "deal_status": norm["deal_status"],
+            "assigned_to": executive,
+            "import_file": filename,
+            "import_sheet": selected_sheet,
+            "sync_run_id": run.id,
+        }
+
+        prev_last = mc.last_activity_at
+        detail_parts = [p for p in [norm["requirements"], norm["remarks"]] if p]
+        record_activity(
+            db,
+            user.id,
+            activity_type=activity_canon,
+            event=activity_label,
+            company_key=mc.company_key,
+            channel=activity_canon,
+            outcome=norm["raw_call_status"][:64],
+            executive=executive,
+            occurred_at=occurred_dt,
+            source_ref=row["row_fingerprint"],
+            detail=" — ".join(detail_parts)[:1000],
+            meta=meta,
+            stage=norm["sales_progress"] or mc.sales_progress or "",
+            customer_type="lead",
+        )
+        summary["activities_logged"] += 1
+
+        _apply_latest_snapshot(
+            mc,
+            occurred_dt=occurred_dt,
+            prev_last_activity_at=prev_last,
+            activity_type_canon=activity_canon,
+            activity_label=activity_label,
+            raw_status=norm["raw_call_status"],
+            requirements=norm["requirements"],
+            next_follow_up_date=norm["next_follow_up_date"],
+            sales_progress=norm["sales_progress"],
+            deal_status=norm["deal_status"],
+            discussion_notes=norm["remarks"],
+        )
+
+    run.status = "ok"
+    run.finished_at = datetime.now(timezone.utc)
+    run.detail = json.dumps(summary)
+
+    db.commit()
+    _invalidate_stats_cache()
+    invalidate_summary_cache()
+
+    return {"ok": True, "sync_run_id": run.id, "summary": summary}
+
+
+@router.get("/import-history")
+def get_engagement_import_history(
+    limit: int = Query(25, ge=1, le=100),
+    user=Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return recent Excel import SyncRun records for Customer Engagement Desk."""
+    runs = (
+        db.query(SyncRun)
+        .filter(SyncRun.job == "customer_engagement_excel_import")
+        .order_by(SyncRun.id.desc())
+        .limit(limit)
+        .all()
+    )
+    items = []
+    for r in runs:
+        try:
+            det = json.loads(r.detail) if r.detail else {}
+        except Exception:
+            det = {}
+        items.append({
+            "id": r.id,
+            "status": r.status,
+            "started_at": r.started_at.isoformat() if r.started_at else None,
+            "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+            "records_synced": det.get("activities_logged", 0),
+            "details": det,
+        })
+    return {"items": items}

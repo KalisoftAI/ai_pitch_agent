@@ -47,7 +47,12 @@ def _norm_name_key(value: str | None) -> str:
 
 def _is_imported_source(source: str | None) -> bool:
     s = (source or "").strip().lower()
-    return s in {"upload", "gcs", "import", "csv", "xlsx", "vcf", "workbook"}
+    return s in {"upload", "gcs", "import", "csv", "xlsx", "vcf", "workbook", "historical", "historical_graph"}
+
+
+def _is_placeholder_email(email: str | None) -> bool:
+    em = (email or "").strip().lower()
+    return not em or em.endswith("@placeholder.local") or em.endswith("@historical.local")
 
 
 def _is_recent(dt: datetime | None, cutoff: datetime) -> bool:
@@ -117,10 +122,11 @@ def build_unified_contacts(
             _merge_field(existing, "company_name", company)
             _merge_field(existing, "person_name", person)
             _merge_field(existing, "phone", phone)
-            _merge_field(existing, "email", em)
+            if not _is_placeholder_email(em):
+                _merge_field(existing, "email", em)
             if p10 and p10 not in by_phone:
                 by_phone[p10] = existing
-            if em and not em.endswith("@placeholder.local") and em not in by_email:
+            if not _is_placeholder_email(em) and em not in by_email:
                 by_email[em] = existing
             if ckey and ckey not in by_company:
                 by_company[ckey] = existing
@@ -133,7 +139,7 @@ def build_unified_contacts(
             "person_name": str(person or "").strip(),
             "phone": str(phone or "").strip(),
             "whatsapp_number": str(phone or "").strip() if p10 else "",
-            "email": em,
+            "email": "" if _is_placeholder_email(em) else em,
             "address": "",
             "website": "",
             "category": "",
@@ -155,7 +161,7 @@ def build_unified_contacts(
         records.append(entry)
         if p10:
             by_phone[p10] = entry
-        if em and not em.endswith("@placeholder.local"):
+        if not _is_placeholder_email(em):
             by_email[em] = entry
         if ckey:
             by_company[ckey] = entry
@@ -163,7 +169,13 @@ def build_unified_contacts(
 
     # 1. Directory Contacts (contacts table)
     dir_rows = db.query(Contact).order_by(Contact.created_at.desc()).all()
+    historical_count = 0
     for c in dir_rows:
+        is_hist = (c.source or "").strip().lower() in {"historical", "historical_graph"} or (
+            isinstance(c.tags, list) and "historical" in c.tags
+        )
+        if is_hist:
+            historical_count += 1
         entry = _find_or_create(
             company=c.company,
             person=c.name,
@@ -178,6 +190,8 @@ def build_unified_contacts(
         _merge_field(entry, "source_file", c.gcs_path or c.source)
         _merge_field(entry, "created_at", c.created_at.isoformat() if c.created_at else "")
         _merge_field(entry, "updated_at", c.updated_at.isoformat() if c.updated_at else "")
+        if is_hist:
+            _add_source(entry, "historical")
         if _is_imported_source(c.source):
             entry["is_imported"] = True
             _add_source(entry, "imported")
@@ -270,7 +284,7 @@ def build_unified_contacts(
             wa_phones.add(p10)
         entry = _find_or_create(
             company=owm.company,
-            person=owm.contact_name,
+            person=owm.name,
             phone=owm.phone,
             original_id=f"wa_outreach:{owm.id}",
             source_system="whatsapp",
@@ -296,6 +310,7 @@ def build_unified_contacts(
             1 for r in records if "whatsapp" in r["linked_sources"] or bool(r["whatsapp_number"])
         ),
         "imported_contacts": sum(1 for r in records if r["is_imported"]),
+        "historical_contacts": historical_count,
         "active_customers": sum(1 for r in records if r["is_active_customer"]),
         "pending_review": sum(1 for r in records if r["pending_review"]),
         "recently_added": sum(1 for r in records if r["is_recent"]),

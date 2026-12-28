@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-// @jsxImportSource ../features.jsx
-// @jsx jsx
-
-  Check, Database, Download, FileText, RefreshCw, Search, ShieldCheck, TrendingUp, Users,
+  Check, Database, Download, FileText, History, Plus, RefreshCw, Search, ShieldCheck, TrendingUp, Upload, Users,
   Calendar, Clock, MessageSquarePlus, PhoneCall, FileText as FileTextIcon, Eye, Link,
 } from "lucide-react";
+import {
+  CompanyHistoryDrawer,
+  DailyActivityModal,
+  ExcelUploadWizard,
+  ImportHistoryTab,
+} from "./EngagementModals";
 
 const API = "/api";
 const readToken = () => sessionStorage.getItem("sales_token") || "";
@@ -20,7 +23,7 @@ async function request(path, options = {}) {
     window.dispatchEvent(new Event("auth-expired"));
   }
   if (!response.ok) {
-    let message = "Request failed";
+    let message = `Request failed (HTTP ${response.status} on ${path})`;
     try { message = (await response.json()).detail || message; } catch { /* not JSON */ }
     throw new Error(typeof message === "string" ? message : JSON.stringify(message));
   }
@@ -97,6 +100,7 @@ export function MarketingData({ onNotice }) {
     details_sent: "",
     quotation_status: "",
     follow_up_status: "",
+    quick_filter: "",
     requirements_only: false,
     funnel_stage: "",
     sales_progress: "",
@@ -105,6 +109,10 @@ export function MarketingData({ onNotice }) {
   const [mcOffset, setMcOffset] = useState(0);
   const [editingMc, setEditingMc] = useState(null);
   const [editBusy, setEditBusy] = useState(false);
+  const [activityModal, setActivityModal] = useState({ open: false, company: null });
+  const [excelOpen, setExcelOpen] = useState(false);
+  const [historyState, setHistoryState] = useState({ company: null, data: null, loading: false });
+  const [importHistory, setImportHistory] = useState([]);
   const [callStatusOptions, setCallStatusOptions] = useState(CALL_STATUS_OPTIONS);
   const [funnelStageOptions, setFunnelStageOptions] = useState(FUNNEL_STAGE_OPTIONS);
   const [salesProgressOptions, setSalesProgressOptions] = useState(SALES_PROGRESS_OPTIONS);
@@ -166,6 +174,7 @@ export function MarketingData({ onNotice }) {
     if (filters.details_sent) params.set("details_sent", filters.details_sent);
     if (filters.quotation_status) params.set("quotation_status", filters.quotation_status);
     if (filters.follow_up_status) params.set("follow_up_status", filters.follow_up_status);
+    if (filters.quick_filter) params.set("quick_filter", filters.quick_filter);
     if (filters.requirements_only) params.set("requirements_only", "true");
     if (filters.sort) params.set("sort", filters.sort);
     setMarketingCompanies(await request(`/customer-engagement/marketing-companies?${params}`));
@@ -210,6 +219,26 @@ export function MarketingData({ onNotice }) {
     }
   }, []);
 
+  const loadImportHistory = useCallback(async () => {
+    try {
+      const data = await request("/customer-engagement/import-history?limit=25");
+      setImportHistory(data.items || []);
+    } catch {
+      /* optional */
+    }
+  }, []);
+
+  const openCompanyHistory = async (mc) => {
+    setHistoryState({ company: mc, data: null, loading: true });
+    try {
+      const data = await request(`/customer-engagement/companies/${mc.id}/history`);
+      setHistoryState({ company: mc, data, loading: false });
+    } catch (err) {
+      notify(err.message, "error");
+      setHistoryState({ company: mc, data: { timeline: [] }, loading: false });
+    }
+  };
+
   const loadAll = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -218,6 +247,7 @@ export function MarketingData({ onNotice }) {
         loadMarketingCompanies(mcFilters, mcOffset),
         loadMarketingStats(),
         loadMarketingConstants(),
+        loadImportHistory(),
         loadStatus(),
         loadSales(),
         loadContacts(),
@@ -231,7 +261,7 @@ export function MarketingData({ onNotice }) {
     } finally {
       setBusy(false);
     }
-  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants, mcFilters, mcOffset, notify]);
+  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants, loadImportHistory, mcFilters, mcOffset, notify]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
@@ -324,8 +354,10 @@ export function MarketingData({ onNotice }) {
           </p>
         </div>
         <div className="button-row">
+          <button className="primary-button" onClick={() => setActivityModal({ open: true, company: null })}><Plus size={16} /> Add Daily Activity</button>
+          <button className="secondary-button" onClick={() => setExcelOpen(true)}><Upload size={16} /> Upload Excel</button>
           <button className="secondary-button" onClick={loadAll} disabled={busy}><RefreshCw size={16} /> Refresh</button>
-          <button className="primary-button" onClick={exportJson} disabled={busy}><Download size={16} /> Export JSON</button>
+          <button className="secondary-button" onClick={exportJson} disabled={busy}><Download size={16} /> Export JSON</button>
         </div>
       </div>
 
@@ -377,6 +409,7 @@ export function MarketingData({ onNotice }) {
           ["contacts", `Archive Contacts (${contacts?.total ?? 0})`],
           ["review", `Review Queue (${review?.total ?? 0})`],
           ["archives", `Source Archives (${archives.length})`],
+          ["imports", `Import History (${importHistory.length})`],
         ].map(([key, label]) => (
           <button
             key={key}
@@ -587,8 +620,34 @@ export function MarketingData({ onNotice }) {
         </section>
       )}
 
+      {tab === "imports" && <ImportHistoryTab items={importHistory} />}
+
       {marketingCompanies && tab === "companies" && (
         <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
+          <div className="button-row" style={{ flexWrap: "wrap", gap: 6, padding: "10px 14px 0" }}>
+            {[
+              ["", "All Companies"],
+              ["today_followups", "Today's Follow-ups"],
+              ["pending_followups", "Pending Follow-ups"],
+              ["overdue_followups", "Overdue"],
+              ["interested", "Interested"],
+              ["catalog_shared", "Catalog Shared"],
+            ].map(([val, label]) => (
+              <button
+                key={val || "all"}
+                type="button"
+                className={mcFilters.quick_filter === val ? "primary-button compact" : "secondary-button compact"}
+                onClick={() => {
+                  const next = { ...mcFilters, quick_filter: val };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <div className="table-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
             <div className="search-field">
               <Search size={15} />
@@ -757,13 +816,31 @@ export function MarketingData({ onNotice }) {
                     <td><Pill tone={mc.deal_status === "won" ? "approved" : "pending"}>{mc.deal_status || "—"}</Pill></td>
                     <td><small>{mc.source_file || "—"}<br />{mc.source_sheet || ""}</small></td>
                     <td>
-                      <button
-                        type="button"
-                        className="secondary-button compact"
-                        onClick={() => setEditingMc({ ...mc })}
-                      >
-                        Update
-                      </button>
+                      <div className="button-row" style={{ gap: 4 }}>
+                        <button
+                          type="button"
+                          className="secondary-button compact"
+                          onClick={() => setActivityModal({ open: true, company: mc })}
+                          title="Log daily activity"
+                        >
+                          <Plus size={13} /> Log
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button compact"
+                          onClick={() => openCompanyHistory(mc)}
+                          title="View chronological history"
+                        >
+                          <History size={13} /> History
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary-button compact"
+                          onClick={() => setEditingMc({ ...mc })}
+                        >
+                          Update
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -824,6 +901,46 @@ export function MarketingData({ onNotice }) {
 
       {/* Action panel - contact-level actions */}
       {error && <div className="so-notice error" style={{ marginBottom: 14, marginTop: 14 }}>{error}</div>}
+
+      {activityModal.open && (
+        <DailyActivityModal
+          initialCompany={activityModal.company}
+          salesProgressOptions={salesProgressOptions}
+          request={request}
+          notify={notify}
+          onClose={() => setActivityModal({ open: false, company: null })}
+          onSaved={async () => {
+            setActivityModal({ open: false, company: null });
+            await Promise.all([loadMarketingCompanies(mcFilters, mcOffset), loadMarketingStats()]);
+            if (historyState.company) openCompanyHistory(historyState.company);
+          }}
+        />
+      )}
+
+      {excelOpen && (
+        <ExcelUploadWizard
+          readToken={readToken}
+          notify={notify}
+          onClose={() => setExcelOpen(false)}
+          onImported={async () => {
+            await Promise.all([
+              loadMarketingCompanies(mcFilters, mcOffset),
+              loadMarketingStats(),
+              loadImportHistory(),
+            ]);
+          }}
+        />
+      )}
+
+      {historyState.company && (
+        <CompanyHistoryDrawer
+          company={historyState.company}
+          historyData={historyState.data}
+          loading={historyState.loading}
+          onClose={() => setHistoryState({ company: null, data: null, loading: false })}
+          onAddActivity={(mc) => setActivityModal({ open: true, company: mc })}
+        />
+      )}
     </div>
   );
 }

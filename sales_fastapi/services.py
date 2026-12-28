@@ -15,6 +15,8 @@ import json
 import re
 import smtplib
 from datetime import datetime, timedelta, timezone
+from email import encoders
+from email.mime.base import MIMEBase
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Any, Optional
@@ -671,6 +673,7 @@ class MailSender:
         *,
         html: bool = False,
         retries: int = 2,
+        attachments: list[tuple[str, bytes, str]] | None = None,
     ) -> dict[str, Any]:
         """Send one message with Message-ID header and bounded retries.
 
@@ -683,13 +686,20 @@ class MailSender:
             f"<{datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S.%f')}"
             f"@{from_email.split('@')[-1] if '@' in from_email else 'kalika.local'}>"
         )
-        msg = MIMEMultipart("alternative")
+        msg = MIMEMultipart("mixed" if attachments else "alternative")
         msg["From"] = from_email
         msg["To"] = to
         msg["Subject"] = subject
         msg["Message-ID"] = message_id
         msg["X-Mailer"] = "Kalika Sales Outreach"
         msg.attach(MIMEText(body, "html" if html else "plain", "utf-8"))
+        for filename, content, mime_type in attachments or []:
+            maintype, _, subtype = (mime_type or "application/octet-stream").partition("/")
+            part = MIMEBase(maintype or "application", subtype or "octet-stream")
+            part.set_payload(content)
+            encoders.encode_base64(part)
+            part.add_header("Content-Disposition", "attachment", filename=filename)
+            msg.attach(part)
         last_error = ""
         for _attempt in range(max(1, retries)):
             try:

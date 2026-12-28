@@ -199,6 +199,8 @@ def ui_assets(user: User = Depends(get_current_user)):
                 data = json.loads(raw.decode("utf-8"))
             except (UnicodeDecodeError, json.JSONDecodeError):
                 continue
+            if not isinstance(data, dict):
+                continue
             if data.get("template_id") and payload["daily_rate_template"] is None:
                 payload["daily_rate_template"] = data
             if "business_kpis" in data and payload["business_kpis"] is None:

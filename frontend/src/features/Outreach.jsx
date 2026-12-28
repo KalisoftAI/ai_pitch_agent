@@ -21,7 +21,7 @@ async function request(path, options = {}) {
     window.dispatchEvent(new Event("auth-expired"));
   }
   if (!response.ok) {
-    let message = "Request failed";
+    let message = `Request failed (HTTP ${response.status} on ${path})`;
     try { message = (await response.json()).detail || message; } catch { /* not JSON */ }
     throw new Error(typeof message === "string" ? message : JSON.stringify(message));
   }
@@ -748,6 +748,17 @@ export function MarketingCompanies({ onNotice }) {
     { value: "lost", label: "Lost" },
   ]);
   const [dupWarning, setDupWarning] = useState(null);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogMeta, setCatalogMeta] = useState(null);
+  const [catalogForm, setCatalogForm] = useState({
+    company_name: "",
+    to: "",
+    subject: "Stretch Film Product Profile & Catalog | Kalika Enterprises",
+    body: "Dear {{company_name}} Team,\n\nGreetings from Kalika Enterprises!\n\nWe are pleased to introduce Kalika Enterprises as a manufacturer and supplier of Stretch Film packaging solutions.\n\nWe would like to share our product profile and catalog for your reference. Please find our Stretch Film catalog attached to this email.\n\nWe would appreciate the opportunity to understand your packaging requirements and explore a potential business association.\n\nPlease feel free to contact us for product specifications, pricing, and bulk order inquiries.\n\nLooking forward to hearing from you.\n\nBest Regards,\nKalika Enterprises",
+  });
+  const [catalogPreview, setCatalogPreview] = useState(false);
+  const [catalogBusy, setCatalogBusy] = useState(false);
+  const [catalogResult, setCatalogResult] = useState(null);
   const [sendStep, setSendStep] = useState(handoff.openSend ? "contacts" : "template");
   const [multiSelect, setMultiSelect] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -2063,6 +2074,54 @@ export function MarketingCompanies({ onNotice }) {
     } catch (e) { onNotice({ type: "error", text: e.message }); } finally { setCBusy(false); }
   };
 
+  const openCatalogComposer = async () => {
+    setCatalogOpen(true);
+    setCatalogResult(null);
+    try {
+      const meta = await request("/email/stretch-film-catalog");
+      setCatalogMeta(meta);
+      setCatalogForm((prev) => ({
+        ...prev,
+        subject: prev.subject || meta.default_subject,
+        body: prev.body || meta.default_body,
+      }));
+    } catch (e) {
+      setCatalogMeta({ attachment_available: false, attachment_filename: "Kalika_Enterprise_Stretch_Film_Catalog.pdf", error: e.message });
+    }
+  };
+
+  const sendCatalogEmail = async (e) => {
+    e.preventDefault();
+    if (catalogBusy) return;
+    const companyName = catalogForm.company_name.trim();
+    const toEmail = normalizeEmail(catalogForm.to);
+    if (!companyName) return onNotice({ type: "error", text: "Company Name is required." });
+    if (!validEmail(toEmail)) return onNotice({ type: "error", text: "Please enter a valid Company Email Address." });
+    setCatalogBusy(true);
+    setCatalogResult(null);
+    try {
+      const res = await request("/email/send-catalog", {
+        method: "POST",
+        body: JSON.stringify({
+          company_name: companyName,
+          to: toEmail,
+          subject: catalogForm.subject,
+          body: catalogForm.body,
+          sender_key: senderKey || "",
+        }),
+      });
+      setCatalogResult({ ok: true, data: res });
+      onNotice({ type: "success", text: `Stretch Film Catalog sent to ${res.to} (${res.attachment_name}).` });
+      loadActivity();
+      loadOutreachAn();
+    } catch (err) {
+      setCatalogResult({ ok: false, error: err.message });
+      onNotice({ type: "error", text: err.message });
+    } finally {
+      setCatalogBusy(false);
+    }
+  };
+
   const dupSet = dupInfo ? dupIds() : null;
   const pageCount = totalFiltered != null ? Math.max(1, Math.ceil(totalFiltered / limit)) : null;
   const senderPicker = (
@@ -2087,10 +2146,205 @@ export function MarketingCompanies({ onNotice }) {
           <p className="muted">Campaigns, templates, multi-channel sending (Email &amp; WhatsApp), and engagement tracking.</p>
         </div>
         <div className="button-row">
+          <button className="primary-button" onClick={openCatalogComposer}><Send size={15}/> Send Product Catalog</button>
           <button className="secondary-button" onClick={() => { load(); loadActivity(); loadCampaigns(); loadOutreachAn(); }}><RefreshCw size={15}/> Refresh</button>
           {contactSource === "marketing_companies" && <button className="secondary-button" onClick={syncFromGCS} disabled={busy}><Database size={15}/> {busy ? "Syncing..." : "Sync GCS"}</button>}
         </div>
       </div>
+      {catalogOpen && (
+        <section
+          className="panel"
+          aria-label="Send Stretch Film Product Profile & Catalog"
+          style={{
+            marginBottom: 18,
+            padding: 20,
+            borderRadius: 14,
+            border: "1px solid var(--border, #e2e8f0)",
+            background: "var(--surface, #ffffff)",
+            boxShadow: "0 8px 24px rgba(15, 23, 42, 0.06)",
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "flex-start",
+              gap: 12,
+              paddingBottom: 14,
+              marginBottom: 16,
+              borderBottom: "1px solid var(--border, #e2e8f0)",
+            }}
+          >
+            <div>
+              <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
+                <span className="status-pill approved" style={{ fontSize: 11 }}>READY-MADE B2B TEMPLATE</span>
+                <span className="contact-tag" style={{ fontSize: 11 }}>Stretch Film Catalog</span>
+              </div>
+              <h3 style={{ margin: 0, fontSize: 18 }}>Send Product Profile &amp; Catalog</h3>
+              <p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+                Enter the recipient company and email — greeting and PDF attachment are prepared automatically.
+              </p>
+            </div>
+            <button type="button" className="icon-button" onClick={() => setCatalogOpen(false)} aria-label="Close"><X size={18}/></button>
+          </div>
+
+          <form onSubmit={sendCatalogEmail}>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: catalogPreview ? "repeat(auto-fit, minmax(320px, 1fr))" : "1fr",
+                gap: 18,
+                alignItems: "start",
+              }}
+            >
+              {/* Left: Clean Composer */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
+                    gap: 12,
+                    padding: 14,
+                    borderRadius: 10,
+                    background: "var(--surface-alt, #f8fafc)",
+                    border: "1px solid var(--border, #e2e8f0)",
+                  }}
+                >
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    Company Name *
+                    <input
+                      required
+                      placeholder="e.g. Varroc Engineering Ltd"
+                      value={catalogForm.company_name}
+                      onChange={(e) => setCatalogForm((p) => ({ ...p, company_name: e.target.value }))}
+                    />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    Company Email Address *
+                    <input
+                      required
+                      type="email"
+                      placeholder="e.g. procurement@company.com"
+                      value={catalogForm.to}
+                      onChange={(e) => setCatalogForm((p) => ({ ...p, to: e.target.value }))}
+                    />
+                  </label>
+                </div>
+
+                <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                  Email Subject
+                  <input
+                    required
+                    value={catalogForm.subject}
+                    onChange={(e) => setCatalogForm((p) => ({ ...p, subject: e.target.value }))}
+                  />
+                </label>
+
+                <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span>Email Body <small className="muted" style={{ fontWeight: 400 }}>(uses <code>{"{{company_name}}"}</code>)</small></span>
+                    <button
+                      type="button"
+                      className="link-button"
+                      style={{ fontSize: 12 }}
+                      onClick={() => catalogMeta?.default_body && setCatalogForm((p) => ({ ...p, subject: catalogMeta.default_subject, body: catalogMeta.default_body }))}
+                    >
+                      Reset default template
+                    </button>
+                  </div>
+                  <textarea
+                    rows={10}
+                    required
+                    style={{ lineHeight: 1.5, fontFamily: "inherit" }}
+                    value={catalogForm.body}
+                    onChange={(e) => setCatalogForm((p) => ({ ...p, body: e.target.value }))}
+                  />
+                </label>
+
+                {/* Attachment & Sender Card */}
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 10,
+                    padding: "10px 14px",
+                    borderRadius: 10,
+                    background: "var(--surface-alt, #f8fafc)",
+                    border: "1px dashed var(--border, #cbd5e1)",
+                  }}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                    <span className="contact-tag" style={{ display: "inline-flex", alignItems: "center", gap: 6, fontWeight: 600 }}>
+                      <FileText size={14}/> {catalogMeta?.attachment_filename || "Kalika_Enterprise_Stretch_Film_Catalog.pdf"}
+                    </span>
+                    {catalogMeta?.attachment_available ? (
+                      <span className="status-pill approved">GCS PDF Ready · {Math.max(1, Math.round((catalogMeta.size_bytes || 0) / 1024))} KB</span>
+                    ) : (
+                      <span className="status-pill rejected">{catalogMeta?.error || "Checking GCS PDF..."}</span>
+                    )}
+                  </div>
+                  {senderPicker}
+                </div>
+              </div>
+
+              {/* Right: Live Email Client Preview */}
+              {catalogPreview && (
+                <div
+                  style={{
+                    borderRadius: 12,
+                    border: "1px solid var(--border, #e2e8f0)",
+                    background: "#ffffff",
+                    overflow: "hidden",
+                    boxShadow: "0 4px 14px rgba(15, 23, 42, 0.05)",
+                  }}
+                >
+                  <div style={{ padding: "12px 16px", background: "#f1f5f9", borderBottom: "1px solid #e2e8f0" }}>
+                    <div className="section-kicker" style={{ marginBottom: 6 }}>LIVE EMAIL PREVIEW</div>
+                    <div style={{ fontSize: 13, display: "grid", gap: 3 }}>
+                      <div><span className="muted">To:</span> <b>{catalogForm.to || "recipient@company.com"}</b></div>
+                      <div><span className="muted">Subject:</span> <b>{catalogForm.subject}</b></div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
+                        <span className="muted">Attachment:</span>
+                        <span className="contact-tag" style={{ fontSize: 11 }}><FileText size={11}/> {catalogMeta?.attachment_filename || "Kalika_Enterprise_Stretch_Film_Catalog.pdf"}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ padding: 16, fontSize: 13.5, lineHeight: 1.6, whiteSpace: "pre-wrap", color: "#1e293b" }}>
+                    {String(catalogForm.body || "").replaceAll("{{company_name}}", catalogForm.company_name.trim() || "{{company_name}}")}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {catalogResult && (
+              <div className={`so-notice ${catalogResult.ok ? "success" : "error"}`} style={{ marginTop: 14 }}>
+                {catalogResult.ok
+                  ? `Email sent to ${catalogResult.data.to} with ${catalogResult.data.attachment_name} (Message-ID: ${catalogResult.data.message_id}).`
+                  : `Send failed: ${catalogResult.error}`}
+              </div>
+            )}
+
+            <div
+              className="button-row"
+              style={{
+                marginTop: 16,
+                paddingTop: 14,
+                borderTop: "1px solid var(--border, #e2e8f0)",
+                justifyContent: "space-between",
+              }}
+            >
+              <button type="button" className="secondary-button" onClick={() => setCatalogPreview((v) => !v)}>
+                <Eye size={14}/> {catalogPreview ? "Hide Preview" : "Preview Email"}
+              </button>
+              <button type="submit" className="primary-button" disabled={catalogBusy}>
+                <Send size={14}/> {catalogBusy ? "Sending..." : "Send Email"}
+              </button>
+            </div>
+          </form>
+        </section>
+      )}
       <div className="outreach-tabs" role="tablist" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {[["dashboard","Dashboard",Activity],["send","Campaigns & Send",Send],["whatsapp","WhatsApp Automation",MessageCircle],["insights","Insights & Stats",TrendingUp]].map(([id,label,Icon])=>(

@@ -24,7 +24,7 @@ async function request(path, options = {}) {
     window.dispatchEvent(new Event("auth-expired"));
   }
   if (!response.ok) {
-    let message = "Request failed";
+    let message = `Request failed (HTTP ${response.status} on ${path})`;
     try { message = (await response.json()).detail || message; } catch { /* not JSON */ }
     throw new Error(typeof message === "string" ? message : JSON.stringify(message));
   }
