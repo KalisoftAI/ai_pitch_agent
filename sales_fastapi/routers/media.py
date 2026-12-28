@@ -11,6 +11,7 @@ user has not uploaded a video yet.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -144,9 +145,17 @@ def image_templates(user: User = Depends(get_current_user)):
     return {"items": items, "prefix": f"gs://{GCS_BUCKET}/{IMAGE_TEMPLATE_PREFIX}"}
 
 
+_UI_ASSETS_CACHE: dict[str, Any] = {"ts": 0.0, "payload": None}
+_UI_ASSETS_TTL = 300.0
+
+
 @router.get("/ui-assets")
 def ui_assets(user: User = Depends(get_current_user)):
-    """UI-only assets from ``gs://sales-crm/assets/UI`` for the overview panel."""
+    """UI-only assets from ``gs://sales-crm/assets/UI`` for the overview panel (5m TTL cache)."""
+    now = time.monotonic()
+    if _UI_ASSETS_CACHE["payload"] is not None and (now - _UI_ASSETS_CACHE["ts"]) < _UI_ASSETS_TTL:
+        return _UI_ASSETS_CACHE["payload"]
+
     bucket = settings.UI_ASSETS_GCS_BUCKET
     prefix = settings.UI_ASSETS_GCS_PREFIX.strip("/")
     source = f"gs://{bucket}/{prefix}/"
@@ -209,6 +218,8 @@ def ui_assets(user: User = Depends(get_current_user)):
     payload["items"].sort(key=lambda x: str(x.get("updated") or ""), reverse=True)
     preferred = "kaliflow_kalika_enterprises_3d_manufacturing_dashboard.html"
     payload["dashboards"].sort(key=lambda x: (x["name"] != preferred, x["name"]))
+    _UI_ASSETS_CACHE["ts"] = time.monotonic()
+    _UI_ASSETS_CACHE["payload"] = payload
     return payload
 
 

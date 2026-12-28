@@ -7,8 +7,6 @@ import {
 import { filterByChannel, normalizeEmail, validEmail, validPhone } from "./validation";
 import { CampaignManager } from "./features/CampaignManager";
 import { OutreachWhatsApp } from "./features/OutreachWhatsApp";
-import { SalesOpsStudio } from "./features/SalesOpsStudio";
-import { MarketingData } from "./features/MarketingData";
 
 const API = "/api";
 const readToken = () => sessionStorage.getItem("sales_token") || "";
@@ -1129,8 +1127,7 @@ export function Access({ onNotice, user }) {
   );
 }
 
-// MarketingCompanies extracted to ./features/Outreach.jsx
-export { MarketingCompanies } from "./features/Outreach";
+// MarketingCompanies extracted to ./features/Outreach.jsx (lazy-loaded in main.jsx)
 
 // ---------------------------------------------------------------- Templates
 function Templates({ onNotice }) {
@@ -1441,8 +1438,7 @@ function Templates({ onNotice }) {
 }
 
 export { CampaignManager };
-export { SalesOpsStudio };
-export { MarketingData };
+// SalesOpsStudio and MarketingData are lazy-loaded directly in main.jsx
 
 // ---------------------------------------------------------------- Knowledge graph review (DEV / UAT)
 export function KnowledgeGraphReview({ onNotice, user, config }) {

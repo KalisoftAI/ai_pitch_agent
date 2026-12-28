@@ -1,11 +1,17 @@
-import React, { useEffect, useState } from "react";
+import React, { Suspense, lazy, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Activity, ArrowLeft, ArrowUpRight, BarChart3, Bell, Bot, BriefcaseBusiness, Calculator, CalendarDays, Check, ChevronDown,
   CircleAlert, Clock, Database, FileText, Link2, LogOut, Mail, MapPin, Menu, MessageSquarePlus, Mic, Plus, RefreshCw,
   ScanLine, Search, Send, Settings2, ShieldCheck, Sparkles, Square, Star, Trash2, UploadCloud, Users, Video, X,
 } from "lucide-react";
-import { FieldSalesTracker, GcsUiAssetsPanel, InstoreSummaryCard, KnowledgeGraphReview, MarketingCompanies, MarketingData, SalesBi, SalesOpsStudio, TallySalesPanel } from "./features.jsx";
+import { GcsUiAssetsPanel, InstoreSummaryCard, TallySalesPanel } from "./features.jsx";
+const MarketingCompanies = lazy(() => import("./features/Outreach.jsx").then((m) => ({ default: m.MarketingCompanies })));
+const MarketingData = lazy(() => import("./features/MarketingData.jsx").then((m) => ({ default: m.MarketingData })));
+const SalesOpsStudio = lazy(() => import("./features/SalesOpsStudio.jsx").then((m) => ({ default: m.SalesOpsStudio })));
+const SalesBi = lazy(() => import("./features.jsx").then((m) => ({ default: m.SalesBi })));
+const KnowledgeGraphReview = lazy(() => import("./features.jsx").then((m) => ({ default: m.KnowledgeGraphReview })));
+const FieldSalesTracker = lazy(() => import("./features.jsx").then((m) => ({ default: m.FieldSalesTracker })));
 import { KALIKA_LOGO, KALISOFT_LOGO } from "./branding.js";
 import "./styles.css";
 
@@ -137,20 +143,22 @@ function App() {
       {mobileNav && <button className="scrim" aria-label="Close menu" onClick={() => setMobileNav(false)} />}
       <main className="main">
         <header className="topbar"><div className="topbar-left"><button className="icon-button menu-button" onClick={() => setMobileNav(true)} aria-label="Open navigation menu"><Menu size={25} /><span>Menu</span></button><button className="icon-button" onClick={() => setTab("overview")} aria-label="Back"><ArrowLeft size={18} /></button><button className="icon-button" onClick={() => window.location.reload()} aria-label="Refresh"><RefreshCw size={18} /></button></div><div className="topbar-title"><div className="eyebrow">{isKalikaUser ? "KALIKA ENTERPRISES" : "KALISOFT AI"} / SALES PIPELINE</div><h1>{tab === "overview" ? "Good work starts with a clear signal." : tab === "sales-bi" ? "Sales analytics & BI" : tab === "graph-review" ? "Knowledge graph review" : tab === "contacts" ? "Contacts" : tab === "email" ? "Email connections" : tab === "scheduler" ? "Scheduler" : tab === "kpis" ? "Business KPIs" : tab === "feedback" ? "Feedback" : tab === "field" ? "Field desk" : tab === "sales-ops" ? "Sales Ops & AI Studio" : tab === "marketing-data" ? "Customer Engagement Desk" : tab === "uat" ? "UAT & operations" : tab === "visits" ? "Company visits" : "Outreach - templates - contacts - mail"}</h1></div><div className="topbar-actions"><EnvBadge env={health?.env} /><button className="text-button" onClick={() => setTour(true)}><Sparkles size={15} /> Take the tour</button><span className="live-dot"><i /> API healthy</span><button className="icon-button" aria-label="Email connections" title="Email connections" onClick={() => setTab("email")}><Settings2 size={18} /></button></div></header>
-        {tab === "overview" && <Overview config={config} onNavigate={setTab} onNotice={setNotice} health={health} setHealth={setHealth} />}
-        {tab === "sales-bi" && <SalesBi onNotice={setNotice} />}
-        {tab === "graph-review" && config.knowledge_graph_review_enabled && <KnowledgeGraphReview onNotice={setNotice} user={user} config={config} />}
-        {tab === "contacts" && <Contacts onNotice={setNotice} onNavigate={setTab} />}
-        {tab === "email" && <EmailConnections onNotice={setNotice} config={config} />}
-        {tab === "outreach" && <MarketingCompanies onNotice={setNotice} />}
-        {tab === "sales-ops" && <SalesOpsStudio onNotice={setNotice} user={user} />}
-        {tab === "marketing-data" && <MarketingData onNotice={setNotice} />}
-        {tab === "scheduler" && <Scheduler onNotice={setNotice} />}
-        {tab === "kpis" && <Kpis onNotice={setNotice} />}
-        {tab === "feedback" && <Feedback onNotice={setNotice} />}
-        {tab === "field" && <FieldDesk onNotice={setNotice} user={user} onNavigate={setTab} />}
-        {tab === "visits" && <FieldSalesTracker onNotice={setNotice} user={user} />}
-        {tab === "uat" && config.knowledge_graph_review_enabled && <UatOps onNotice={setNotice} />}
+        <Suspense fallback={<div className="content"><p className="muted">Loading module...</p></div>}>
+          {tab === "overview" && <Overview config={config} onNavigate={setTab} onNotice={setNotice} health={health} setHealth={setHealth} />}
+          {tab === "sales-bi" && <SalesBi onNotice={setNotice} />}
+          {tab === "graph-review" && config.knowledge_graph_review_enabled && <KnowledgeGraphReview onNotice={setNotice} user={user} config={config} />}
+          {tab === "contacts" && <Contacts onNotice={setNotice} onNavigate={setTab} />}
+          {tab === "email" && <EmailConnections onNotice={setNotice} config={config} />}
+          {tab === "outreach" && <MarketingCompanies onNotice={setNotice} />}
+          {tab === "sales-ops" && <SalesOpsStudio onNotice={setNotice} user={user} />}
+          {tab === "marketing-data" && <MarketingData onNotice={setNotice} />}
+          {tab === "scheduler" && <Scheduler onNotice={setNotice} />}
+          {tab === "kpis" && <Kpis onNotice={setNotice} />}
+          {tab === "feedback" && <Feedback onNotice={setNotice} />}
+          {tab === "field" && <FieldDesk onNotice={setNotice} user={user} onNavigate={setTab} />}
+          {tab === "visits" && <FieldSalesTracker onNotice={setNotice} user={user} />}
+          {tab === "uat" && config.knowledge_graph_review_enabled && <UatOps onNotice={setNotice} />}
+        </Suspense>
       </main>
       {tour && <Walkthrough onClose={() => setTour(false)} />}
       {notice && <div className={`toast ${notice.type === "error" ? "error" : ""}`}><span>{notice.type === "error" ? <CircleAlert size={17} /> : <Check size={17} />}</span>{notice.text}<button onClick={() => setNotice(null)} aria-label="Dismiss"><X size={15} /></button></div>}

@@ -345,6 +345,12 @@ def latest_report_date(db: Session) -> str:
     return row[0] if row else ""
 
 
+def latest_orders_report_date(db: Session) -> str:
+    """Return the latest report_date present in ErpOrder, falling back to latest_report_date."""
+    row = db.query(ErpOrder.report_date).order_by(ErpOrder.report_date.desc()).first()
+    return row[0] if row and row[0] else latest_report_date(db)
+
+
 def dispatch_stats(db: Session, report_date: str | None = None) -> dict:
     from sqlalchemy import func
 
@@ -397,7 +403,7 @@ def dispatch_stats(db: Session, report_date: str | None = None) -> dict:
 def orders_stats(db: Session, report_date: str | None = None) -> dict:
     from sqlalchemy import func
 
-    day = report_date or latest_report_date(db)
+    day = report_date or latest_orders_report_date(db)
     if not day:
         return {"report_date": "", "records": 0, "total_value": 0.0, "by_status": {}}
     total = db.query(ErpOrder).filter(ErpOrder.report_date == day).count()

@@ -29,7 +29,14 @@ def _day(db: Session, day: str | None = None) -> str:
 
 
 def _orders(db: Session, day: str):
-    return db.query(ErpOrder).filter(ErpOrder.report_date == day).all()
+    rows = db.query(ErpOrder).filter(ErpOrder.report_date == day).all()
+    if not rows:
+        latest_order_day = (
+            db.query(ErpOrder.report_date).order_by(ErpOrder.report_date.desc()).first()
+        )
+        if latest_order_day and latest_order_day[0]:
+            rows = db.query(ErpOrder).filter(ErpOrder.report_date == latest_order_day[0]).all()
+    return rows
 
 
 def _company_rows(db: Session, day: str) -> list[dict]:
@@ -199,14 +206,12 @@ def overview(
     orders = _orders(db, report_date)
     dispatch = _delivery(db, report_date)
     order_value = sum(float(r.total_value or 0) for r in orders)
-    scheduled = sum(
-        float(r.schedule_qty or 0)
-        for r in db.query(ErpDispatch).filter(ErpDispatch.report_date == report_date).all()
-    )
-    dispatched = sum(
-        float(r.dispatched_qty or 0)
-        for r in db.query(ErpDispatch).filter(ErpDispatch.report_date == report_date).all()
-    )
+    scheduled, dispatched = db.query(
+        func.coalesce(func.sum(ErpDispatch.schedule_qty), 0),
+        func.coalesce(func.sum(ErpDispatch.dispatched_qty), 0),
+    ).filter(ErpDispatch.report_date == report_date).one()
+    scheduled = float(scheduled or 0)
+    dispatched = float(dispatched or 0)
     companies = _company_rows(db, report_date)
     return {
         "report_date": report_date,

@@ -40,11 +40,17 @@ def _build_url() -> str:
 DATABASE_URL = _build_url()
 
 _connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+_pool_kwargs = (
+    {}
+    if DATABASE_URL.startswith("sqlite")
+    else {"pool_size": 10, "max_overflow": 20, "pool_recycle": 1800}
+)
 
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
     connect_args=_connect_args,
+    **_pool_kwargs,
 )
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)

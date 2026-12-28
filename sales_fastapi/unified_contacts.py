@@ -15,9 +15,12 @@ overlapping sources link cleanly into a single entry with ``linked_sources``.
 from __future__ import annotations
 
 import re
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .contact_validation import normalize_email
@@ -73,6 +76,25 @@ def _merge_field(entry: dict[str, Any], field: str, value: Any) -> None:
         entry[field] = val
 
 
+_UNIFIED_CACHE: dict[tuple, tuple[float, list[dict[str, Any]], dict[str, Any]]] = {}
+_UNIFIED_CACHE_LOCK = threading.Lock()
+_UNIFIED_CACHE_TTL = 60.0
+
+
+def invalidate_unified_cache() -> None:
+    with _UNIFIED_CACHE_LOCK:
+        _UNIFIED_CACHE.clear()
+
+
+def _dataset_cache_key(db: Session, user: User) -> tuple:
+    bind_url = str(getattr(db.get_bind(), "url", "default"))
+    c_cnt = db.query(func.count(Contact.id)).scalar() or 0
+    mc_cnt = db.query(func.count(MarketingCompany.id)).scalar() or 0
+    erp_cnt = db.query(func.count(ErpOrder.id)).scalar() or 0
+    tally_cnt = db.query(func.count(TallySale.id)).scalar() or 0
+    return (getattr(user, "id", 0), bind_url, c_cnt, mc_cnt, erp_cnt, tally_cnt)
+
+
 def build_unified_contacts(
     db: Session,
     user: User,
@@ -87,6 +109,90 @@ def build_unified_contacts(
     offset: int = 0,
 ) -> dict[str, Any]:
     """Return deduplicated unified contacts plus exact source-wise KPIs."""
+    cache_key = _dataset_cache_key(db, user)
+    now_mono = time.monotonic()
+    with _UNIFIED_CACHE_LOCK:
+        cached = _UNIFIED_CACHE.get(cache_key)
+        if cached and (now_mono - cached[0]) < _UNIFIED_CACHE_TTL:
+            records, stats = cached[1], cached[2]
+        else:
+            records, stats = None, None  # type: ignore[assignment]
+
+    if records is None:
+        records, stats = _compute_unified_dataset(db, user)
+        with _UNIFIED_CACHE_LOCK:
+            _UNIFIED_CACHE[cache_key] = (time.monotonic(), records, stats)
+
+    # Filter by requested view
+    view_key = (view or "all").strip().lower()
+    if view_key == "marketing":
+        filtered = [r for r in records if "marketing" in r["linked_sources"]]
+    elif view_key == "directory":
+        filtered = [r for r in records if "directory" in r["linked_sources"]]
+    elif view_key == "erp":
+        filtered = [r for r in records if "erp" in r["linked_sources"]]
+    elif view_key == "tally":
+        filtered = [r for r in records if "tally" in r["linked_sources"]]
+    elif view_key == "whatsapp":
+        filtered = [
+            r for r in records if "whatsapp" in r["linked_sources"] or bool(r["whatsapp_number"])
+        ]
+    elif view_key == "imported":
+        filtered = [r for r in records if r["is_imported"]]
+    elif view_key == "active_customers":
+        filtered = [r for r in records if r["is_active_customer"]]
+    elif view_key == "recent":
+        filtered = [r for r in records if r["is_recent"]]
+    elif view_key == "pending_review":
+        filtered = [r for r in records if r["pending_review"]]
+    else:
+        filtered = records
+
+    if q.strip():
+        needle = q.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if needle in r["company_name"].lower()
+            or needle in r["person_name"].lower()
+            or needle in r["phone"].lower()
+            or needle in r["email"].lower()
+            or needle in r["category"].lower()
+            or needle in r["source_file"].lower()
+        ]
+    if category.strip():
+        cat = category.strip().lower()
+        filtered = [r for r in filtered if cat in r["category"].lower()]
+    if region.strip():
+        reg = region.strip().lower()
+        filtered = [r for r in filtered if reg in r["region"].lower()]
+    if call_status.strip():
+        cs = call_status.strip().lower()
+        filtered = [
+            r
+            for r in filtered
+            if cs in r["contact_status"].lower() or cs in r["raw_call_status"].lower()
+        ]
+    if source_file.strip():
+        sf = source_file.strip().lower()
+        filtered = [r for r in filtered if sf in r["source_file"].lower()]
+
+    total_filtered = len(filtered)
+    sliced = filtered[offset : offset + limit]
+    return {
+        "view": view_key,
+        "total": total_filtered,
+        "limit": limit,
+        "offset": offset,
+        "stats": stats,
+        "items": sliced,
+    }
+
+
+def _compute_unified_dataset(
+    db: Session,
+    user: User,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     recent_cutoff = now - timedelta(days=7)
 
@@ -315,68 +421,4 @@ def build_unified_contacts(
         "pending_review": sum(1 for r in records if r["pending_review"]),
         "recently_added": sum(1 for r in records if r["is_recent"]),
     }
-
-    # Filter by requested view
-    view_key = (view or "all").strip().lower()
-    if view_key == "marketing":
-        filtered = [r for r in records if "marketing" in r["linked_sources"]]
-    elif view_key == "directory":
-        filtered = [r for r in records if "directory" in r["linked_sources"]]
-    elif view_key == "erp":
-        filtered = [r for r in records if "erp" in r["linked_sources"]]
-    elif view_key == "tally":
-        filtered = [r for r in records if "tally" in r["linked_sources"]]
-    elif view_key == "whatsapp":
-        filtered = [
-            r for r in records if "whatsapp" in r["linked_sources"] or bool(r["whatsapp_number"])
-        ]
-    elif view_key == "imported":
-        filtered = [r for r in records if r["is_imported"]]
-    elif view_key == "active_customers":
-        filtered = [r for r in records if r["is_active_customer"]]
-    elif view_key == "recent":
-        filtered = [r for r in records if r["is_recent"]]
-    elif view_key == "pending_review":
-        filtered = [r for r in records if r["pending_review"]]
-    else:
-        filtered = records
-
-    if q.strip():
-        needle = q.strip().lower()
-        filtered = [
-            r
-            for r in filtered
-            if needle in r["company_name"].lower()
-            or needle in r["person_name"].lower()
-            or needle in r["phone"].lower()
-            or needle in r["email"].lower()
-            or needle in r["category"].lower()
-            or needle in r["source_file"].lower()
-        ]
-    if category.strip():
-        cat = category.strip().lower()
-        filtered = [r for r in filtered if cat in r["category"].lower()]
-    if region.strip():
-        reg = region.strip().lower()
-        filtered = [r for r in filtered if reg in r["region"].lower()]
-    if call_status.strip():
-        cs = call_status.strip().lower()
-        filtered = [
-            r
-            for r in filtered
-            if cs in r["contact_status"].lower() or cs in r["raw_call_status"].lower()
-        ]
-    if source_file.strip():
-        sf = source_file.strip().lower()
-        filtered = [r for r in filtered if sf in r["source_file"].lower()]
-
-    total_filtered = len(filtered)
-    sliced = filtered[offset : offset + limit]
-    return {
-        "view": view_key,
-        "total": total_filtered,
-        "limit": limit,
-        "offset": offset,
-        "stats": stats,
-        "items": sliced,
-    }
+    return records, stats

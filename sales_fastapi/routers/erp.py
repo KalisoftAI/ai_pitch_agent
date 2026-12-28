@@ -21,6 +21,7 @@ from ..database import get_db
 from ..erp_sync import (
     dispatch_stats,
     forecast,
+    latest_orders_report_date,
     latest_report_date,
     orders_stats,
     rate_calculator,
@@ -210,12 +211,16 @@ def get_dispatch(
 @router.get("/orders")
 def get_orders(
     status: str | None = None,
+    all_dates: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=2000),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    day = latest_report_date(db)
-    q = db.query(ErpOrder).filter(ErpOrder.report_date == day)
+    q = db.query(ErpOrder)
+    if not all_dates:
+        day = latest_orders_report_date(db)
+        if day:
+            q = q.filter(ErpOrder.report_date == day)
     if status:
         q = q.filter(ErpOrder.status == status)
     rows = q.order_by(ErpOrder.total_value.desc()).limit(limit).all()
