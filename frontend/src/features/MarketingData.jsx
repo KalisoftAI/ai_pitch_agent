@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  Check, Database, Download, FileText, History, Plus, RefreshCw, Search, ShieldCheck, TrendingUp, Upload, Users,
+  Check, Database, Download, FileText, Filter, History, Mail, MapPin, Phone, Plus, RefreshCw, RotateCcw, Search, ShieldCheck, TrendingUp, Upload, Users, X,
   Calendar, Clock, MessageSquarePlus, PhoneCall, FileText as FileTextIcon, Eye, Link,
 } from "lucide-react";
 import {
@@ -113,6 +113,40 @@ export function MarketingData({ onNotice }) {
   const [excelOpen, setExcelOpen] = useState(false);
   const [historyState, setHistoryState] = useState({ company: null, data: null, loading: false });
   const [importHistory, setImportHistory] = useState([]);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
+
+  const activeAdvancedFilterCount = [
+    mcFilters.category,
+    mcFilters.region,
+    mcFilters.follow_up_status,
+    mcFilters.deal_status,
+    mcFilters.source_file,
+    mcFilters.details_sent,
+    mcFilters.quotation_status,
+    mcFilters.requirements_only ? "yes" : "",
+  ].filter(Boolean).length;
+
+  const resetMcFilters = () => {
+    const empty = {
+      q: "",
+      call_status: "",
+      category: "",
+      region: "",
+      deal_status: "",
+      source_file: "",
+      details_sent: "",
+      quotation_status: "",
+      follow_up_status: "",
+      quick_filter: "",
+      requirements_only: false,
+      funnel_stage: "",
+      sales_progress: "",
+      sort: "recent",
+    };
+    setMcFilters(empty);
+    setMcOffset(0);
+    loadMarketingCompanies(empty, 0);
+  };
   const [callStatusOptions, setCallStatusOptions] = useState(CALL_STATUS_OPTIONS);
   const [funnelStageOptions, setFunnelStageOptions] = useState(FUNNEL_STAGE_OPTIONS);
   const [salesProgressOptions, setSalesProgressOptions] = useState(SALES_PROGRESS_OPTIONS);
@@ -345,81 +379,92 @@ export function MarketingData({ onNotice }) {
 
   return (
     <div className="content">
-      <div className="page-heading">
+      <div className="page-heading" style={{ alignItems: "flex-start", gap: 14 }}>
         <div>
           <div className="section-kicker">SALES &amp; MARKETING DATA</div>
-          <h2>Customer Engagement Desk</h2>
-          <p className="muted">
-            Live marketing workbook management from database alongside Sales-new WhatsApp archive review metadata.
+          <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0 }}>Customer Engagement Desk</h2>
+            {status && status.data_available === false && (
+              <span
+                className="status-pill pending"
+                title="WhatsApp archive metadata (gs://kalika_enterprises/sales-metadata/) is not synced locally; live database workbook is active."
+              >
+                Archive metadata offline · DB live
+              </span>
+            )}
+          </div>
+          <p className="muted" style={{ marginTop: 4 }}>
+            Daily calling, follow-ups, Excel imports, and WhatsApp archive review in one workspace.
           </p>
         </div>
-        <div className="button-row">
+        <div className="button-row" style={{ flexWrap: "wrap" }}>
           <button className="primary-button" onClick={() => setActivityModal({ open: true, company: null })}><Plus size={16} /> Add Daily Activity</button>
           <button className="secondary-button" onClick={() => setExcelOpen(true)}><Upload size={16} /> Upload Excel</button>
-          <button className="secondary-button" onClick={loadAll} disabled={busy}><RefreshCw size={16} /> Refresh</button>
-          <button className="secondary-button" onClick={exportJson} disabled={busy}><Download size={16} /> Export JSON</button>
+          <button className="secondary-button" onClick={loadAll} disabled={busy} title="Refresh data"><RefreshCw size={15} /></button>
+          <button className="secondary-button" onClick={exportJson} disabled={busy} title="Export JSON"><Download size={15} /></button>
         </div>
       </div>
 
       {error && <div className="so-notice error" style={{ marginBottom: 14 }}>{error}</div>}
-      {status && status.data_available === false && (
-        <div className="so-notice" style={{ marginBottom: 14 }}>
-          WhatsApp archive metadata (<code>gs://kalika_enterprises/sales-metadata/</code>) is not synced locally. Database-backed <b>Marketing Companies</b> and <b>Marketing KPIs</b> are active below.
-        </div>
-      )}
 
-      <div className="kpi-strip">
+      <div className="kpi-strip" style={{ gridTemplateColumns: "repeat(auto-fit, minmax(175px, 1fr))", gap: 10, marginBottom: 14 }}>
         <div className="kpi brand" role="button" tabIndex={0} onClick={() => setTab("companies")} style={{ cursor: "pointer" }}>
           <div className="k-label">Marketing Companies</div>
           <div className="k-value">{marketingData?.unique_marketing_companies ?? marketingData?.total_marketing_companies ?? "-"}</div>
-          <div className="k-sub">{marketingData?.total_marketing_companies ?? 0} total rows · {marketingData?.deal_won ?? 0} won</div>
+          <div className="k-sub">{marketingData?.total_marketing_companies ?? 0} rows · {marketingData?.deal_won ?? 0} won</div>
         </div>
         <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("stats")} style={{ cursor: "pointer" }}>
-          <div className="k-label">Call Statuses</div>
+          <div className="k-label">Tracked Call Statuses</div>
           <div className="k-value">{Object.values(marketingData?.by_call_status || {}).reduce((a, b) => a + b, 0)}</div>
           <div className="k-sub">{Object.keys(marketingData?.by_call_status || {}).length} distinct statuses</div>
         </div>
-        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("archives")} style={{ cursor: "pointer" }}>
-          <div className="k-label">Archives</div>
-          <div className="k-value">{counts.archives ?? 0}</div>
-          <div className="k-sub">{status?.processed_archives ?? 0} processed</div>
-        </div>
-        <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("contacts")} style={{ cursor: "pointer" }}>
-          <div className="k-label">Archive Contacts</div>
-          <div className="k-value">{counts.contacts ?? 0}</div>
-          <div className="k-sub">{counts.external_contacts ?? 0} external</div>
-        </div>
         <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("sales")} style={{ cursor: "pointer" }}>
-          <div className="k-label">Sales Signals</div>
+          <div className="k-label">Archive Sales Signals</div>
           <div className="k-value">{counts.counted_sales_signals ?? counts.sales_signals ?? 0}</div>
-          <div className="k-sub">{counts.order_signals ?? counts.orders ?? 0} order signals</div>
+          <div className="k-sub">{counts.order_signals ?? counts.orders ?? 0} orders · {counts.contacts ?? 0} contacts</div>
         </div>
         <div className="kpi" role="button" tabIndex={0} onClick={() => setTab("review")} style={{ cursor: "pointer" }}>
           <div className="k-label">Pending Review</div>
           <div className="k-value">{counts.pending_reviews ?? 0}</div>
-          <div className="k-sub">Human approval required</div>
+          <div className="k-sub">{counts.archives ?? 0} archives ({status?.processed_archives ?? 0} processed)</div>
         </div>
       </div>
 
-      <div className="button-row" style={{ flexWrap: "wrap", marginBottom: 14 }}>
-        {[
-          ["companies", `Marketing Companies (${marketingCompanies?.total ?? 0})`],
-          ["stats", "Marketing KPIs & Activity"],
-          ["sales", `Sales Signals (${sales?.total ?? 0})`],
-          ["contacts", `Archive Contacts (${contacts?.total ?? 0})`],
-          ["review", `Review Queue (${review?.total ?? 0})`],
-          ["archives", `Source Archives (${archives.length})`],
-          ["imports", `Import History (${importHistory.length})`],
-        ].map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            className={tab === key ? "primary-button compact" : "secondary-button compact"}
-            onClick={() => setTab(key)}
-          >
-            {label}
-          </button>
-        ))}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 14 }}>
+        <div className="button-row" style={{ flexWrap: "wrap", gap: 6 }}>
+          {[
+            ["companies", `Marketing Workbook (${marketingCompanies?.total ?? 0})`],
+            ["stats", "Analytics & KPIs"],
+            ["imports", `Import History (${importHistory.length})`],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={tab === key ? "primary-button compact" : "secondary-button compact"}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="button-row" style={{ flexWrap: "wrap", gap: 6, padding: "4px 8px", background: "var(--surface-alt, #f1f5f9)", borderRadius: 10 }}>
+          <small className="muted" style={{ fontWeight: 600, marginRight: 2 }}>Archive Desk:</small>
+          {[
+            ["sales", `Signals (${sales?.total ?? 0})`],
+            ["contacts", `Contacts (${contacts?.total ?? 0})`],
+            ["review", `Review (${review?.total ?? 0})`],
+            ["archives", `Archives (${archives.length})`],
+          ].map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              className={tab === key ? "primary-button compact" : "secondary-button compact"}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       <section className="panel" style={{ marginBottom: 14 }}>
@@ -623,33 +668,41 @@ export function MarketingData({ onNotice }) {
       {tab === "imports" && <ImportHistoryTab items={importHistory} />}
 
       {marketingCompanies && tab === "companies" && (
-        <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 14 }}>
-          <div className="button-row" style={{ flexWrap: "wrap", gap: 6, padding: "10px 14px 0" }}>
-            {[
-              ["", "All Companies"],
-              ["today_followups", "Today's Follow-ups"],
-              ["pending_followups", "Pending Follow-ups"],
-              ["overdue_followups", "Overdue"],
-              ["interested", "Interested"],
-              ["catalog_shared", "Catalog Shared"],
-            ].map(([val, label]) => (
-              <button
-                key={val || "all"}
-                type="button"
-                className={mcFilters.quick_filter === val ? "primary-button compact" : "secondary-button compact"}
-                onClick={() => {
-                  const next = { ...mcFilters, quick_filter: val };
-                  setMcFilters(next);
-                  setMcOffset(0);
-                  loadMarketingCompanies(next, 0);
-                }}
-              >
-                {label}
+        <section className="panel table-panel" style={{ marginBottom: 14, marginTop: 8 }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8, padding: "12px 14px 4px" }}>
+            <div className="button-row" style={{ flexWrap: "wrap", gap: 6 }}>
+              {[
+                ["", "All"],
+                ["today_followups", "Today's Follow-ups"],
+                ["pending_followups", "Pending Follow-ups"],
+                ["overdue_followups", "Overdue"],
+                ["interested", "Interested"],
+                ["catalog_shared", "Catalog Shared"],
+              ].map(([val, label]) => (
+                <button
+                  key={val || "all"}
+                  type="button"
+                  className={mcFilters.quick_filter === val ? "primary-button compact" : "secondary-button compact"}
+                  onClick={() => {
+                    const next = { ...mcFilters, quick_filter: val };
+                    setMcFilters(next);
+                    setMcOffset(0);
+                    loadMarketingCompanies(next, 0);
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {(activeAdvancedFilterCount > 0 || mcFilters.q || mcFilters.call_status || mcFilters.sales_progress || mcFilters.quick_filter) && (
+              <button type="button" className="secondary-button compact" onClick={resetMcFilters}>
+                <RotateCcw size={13} /> Reset Filters
               </button>
-            ))}
+            )}
           </div>
+
           <div className="table-toolbar" style={{ flexWrap: "wrap", gap: 8 }}>
-            <div className="search-field">
+            <div className="search-field" style={{ flex: "1 1 240px" }}>
               <Search size={15} />
               <input
                 value={mcFilters.q}
@@ -659,7 +712,7 @@ export function MarketingData({ onNotice }) {
                   setMcOffset(0);
                   loadMarketingCompanies(next, 0);
                 }}
-                placeholder="Search company, contact, phone, or email"
+                placeholder="Search company, contact, phone, or email..."
               />
             </div>
             <select
@@ -676,67 +729,20 @@ export function MarketingData({ onNotice }) {
                 <option key={opt.value} value={opt.value}>{opt.label}</option>
               ))}
             </select>
-            <input
-              placeholder="Category"
-              value={mcFilters.category}
-              onChange={(event) => {
-                const next = { ...mcFilters, category: event.target.value };
-                setMcFilters(next);
-                setMcOffset(0);
-                loadMarketingCompanies(next, 0);
-              }}
-              style={{ maxWidth: 130 }}
-            />
-            <input
-              placeholder="Region"
-              value={mcFilters.region}
-              onChange={(event) => {
-                const next = { ...mcFilters, region: event.target.value };
-                setMcFilters(next);
-                setMcOffset(0);
-                loadMarketingCompanies(next, 0);
-              }}
-              style={{ maxWidth: 120 }}
-            />
             <select
-              value={mcFilters.follow_up_status}
+              value={mcFilters.sales_progress}
               onChange={(event) => {
-                const next = { ...mcFilters, follow_up_status: event.target.value };
+                const next = { ...mcFilters, sales_progress: event.target.value };
                 setMcFilters(next);
                 setMcOffset(0);
                 loadMarketingCompanies(next, 0);
               }}
             >
-              <option value="">All follow-ups</option>
-              <option value="due">Due / Overdue</option>
-              <option value="upcoming">Upcoming</option>
-              <option value="completed">Completed</option>
+              <option value="">All sales progress</option>
+              {salesProgressOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
             </select>
-            <select
-              value={mcFilters.deal_status}
-              onChange={(event) => {
-                const next = { ...mcFilters, deal_status: event.target.value };
-                setMcFilters(next);
-                setMcOffset(0);
-                loadMarketingCompanies(next, 0);
-              }}
-            >
-              <option value="">All deals</option>
-              <option value="pending">Pending</option>
-              <option value="won">Won</option>
-              <option value="lost">Lost</option>
-            </select>
-            <input
-              placeholder="Source workbook"
-              value={mcFilters.source_file}
-              onChange={(event) => {
-                const next = { ...mcFilters, source_file: event.target.value };
-                setMcFilters(next);
-                setMcOffset(0);
-                loadMarketingCompanies(next, 0);
-              }}
-              style={{ maxWidth: 150 }}
-            />
             <select
               value={mcFilters.sort}
               onChange={(event) => {
@@ -752,69 +758,180 @@ export function MarketingData({ onNotice }) {
               <option value="progress">Sort: Sales Progress</option>
               <option value="updated">Sort: Last Updated</option>
             </select>
-            <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12 }}>
+            <button
+              type="button"
+              className={showMoreFilters || activeAdvancedFilterCount > 0 ? "primary-button compact" : "secondary-button compact"}
+              onClick={() => setShowMoreFilters((prev) => !prev)}
+            >
+              <Filter size={14} /> Filters{activeAdvancedFilterCount > 0 ? ` (${activeAdvancedFilterCount})` : ""}
+            </button>
+          </div>
+
+          {showMoreFilters && (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                gap: 8,
+                padding: "10px 14px",
+                margin: "0 14px 10px",
+                background: "var(--surface-alt, #f8fafc)",
+                borderRadius: 8,
+                border: "1px solid var(--line, #e2e8f0)",
+              }}
+            >
               <input
-                type="checkbox"
-                checked={mcFilters.requirements_only}
+                placeholder="Category"
+                value={mcFilters.category}
                 onChange={(event) => {
-                  const next = { ...mcFilters, requirements_only: event.target.checked };
+                  const next = { ...mcFilters, category: event.target.value };
                   setMcFilters(next);
                   setMcOffset(0);
                   loadMarketingCompanies(next, 0);
                 }}
               />
-              Has requirements
-            </label>
-          </div>
+              <input
+                placeholder="Region"
+                value={mcFilters.region}
+                onChange={(event) => {
+                  const next = { ...mcFilters, region: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              />
+              <select
+                value={mcFilters.follow_up_status}
+                onChange={(event) => {
+                  const next = { ...mcFilters, follow_up_status: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              >
+                <option value="">All follow-ups</option>
+                <option value="due">Due / Overdue</option>
+                <option value="upcoming">Upcoming</option>
+                <option value="completed">Completed</option>
+              </select>
+              <select
+                value={mcFilters.deal_status}
+                onChange={(event) => {
+                  const next = { ...mcFilters, deal_status: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              >
+                <option value="">All deals</option>
+                <option value="pending">Pending</option>
+                <option value="won">Won</option>
+                <option value="lost">Lost</option>
+              </select>
+              <input
+                placeholder="Details sent"
+                value={mcFilters.details_sent}
+                onChange={(event) => {
+                  const next = { ...mcFilters, details_sent: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              />
+              <input
+                placeholder="Quotation status"
+                value={mcFilters.quotation_status}
+                onChange={(event) => {
+                  const next = { ...mcFilters, quotation_status: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              />
+              <input
+                placeholder="Source workbook"
+                value={mcFilters.source_file}
+                onChange={(event) => {
+                  const next = { ...mcFilters, source_file: event.target.value };
+                  setMcFilters(next);
+                  setMcOffset(0);
+                  loadMarketingCompanies(next, 0);
+                }}
+              />
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 600 }}>
+                <input
+                  type="checkbox"
+                  checked={mcFilters.requirements_only}
+                  onChange={(event) => {
+                    const next = { ...mcFilters, requirements_only: event.target.checked };
+                    setMcFilters(next);
+                    setMcOffset(0);
+                    loadMarketingCompanies(next, 0);
+                  }}
+                />
+                Has requirements
+              </label>
+            </div>
+          )}
+
           <div className="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>Company</th>
-                  <th>Contact</th>
-                  <th>Phone</th>
-                  <th>Email</th>
-                  <th>Address</th>
-                  <th>Category</th>
-                  <th>Region</th>
-                  <th>Call Status (Original / Norm.)</th>
-                  <th>Requirements</th>
-                  <th>Details Sent</th>
-                  <th>WhatsApp Status</th>
-                  <th>Quotation</th>
-                  <th>Last Activity</th>
-                  <th>Follow-up</th>
-                  <th>Sales Progress</th>
-                  <th>Deal Status</th>
-                  <th>Source File / Sheet</th>
-                  <th>Track</th>
+                  <th>Company &amp; Location</th>
+                  <th>Contact &amp; Reach</th>
+                  <th>Call Status</th>
+                  <th>Requirements &amp; Pipeline</th>
+                  <th>Outreach &amp; Quote</th>
+                  <th>Follow-up &amp; Activity</th>
+                  <th>Source</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {marketingCompanies.items.map((mc) => (
                   <tr key={mc.id}>
-                    <td><b>{mc.company || "—"}</b></td>
-                    <td>{mc.contact_name || "—"}</td>
-                    <td>{mc.phone || "—"}</td>
-                    <td>{mc.email || "—"}</td>
-                    <td><small>{mc.address || "—"}</small></td>
-                    <td>{mc.category || "—"}</td>
-                    <td>{mc.region || "—"}</td>
                     <td>
-                      <Pill tone="pending">{mc.raw_call_status || mc.call_status || "—"}</Pill>
+                      <b>{mc.company || "—"}</b>
+                      {(mc.category || mc.region) && (
+                        <div><small className="muted">{[mc.category, mc.region].filter(Boolean).join(" · ")}</small></div>
+                      )}
+                      {mc.address && (
+                        <div><small className="muted" title={mc.address}>{mc.address.length > 42 ? `${mc.address.slice(0, 42)}…` : mc.address}</small></div>
+                      )}
+                    </td>
+                    <td>
+                      <div>{mc.contact_name || "—"}</div>
+                      {mc.phone && <div><small>{mc.phone}</small></div>}
+                      {mc.email && <div><small className="muted">{mc.email}</small></div>}
+                    </td>
+                    <td>
+                      <Pill tone={formatCallStatus(mc.call_status)}>{mc.raw_call_status || mc.call_status || "—"}</Pill>
                       {mc.raw_call_status && mc.call_status && mc.raw_call_status.toLowerCase() !== mc.call_status.toLowerCase() && (
                         <div><small className="muted">norm: {mc.call_status}</small></div>
                       )}
                     </td>
-                    <td><small>{mc.requirements || "—"}</small></td>
-                    <td>{mc.details_sent || "—"}</td>
-                    <td>{mc.whatsapp_status || "—"}</td>
-                    <td>{mc.quotation_status || "—"}</td>
-                    <td><small>{mc.last_activity_at ? new Date(mc.last_activity_at).toLocaleDateString() : (mc.last_status || "—")}</small></td>
-                    <td>{mc.follow_up_date || "—"}</td>
-                    <td><Pill tone="pending">{mc.sales_progress || "—"}</Pill></td>
-                    <td><Pill tone={mc.deal_status === "won" ? "approved" : "pending"}>{mc.deal_status || "—"}</Pill></td>
-                    <td><small>{mc.source_file || "—"}<br />{mc.source_sheet || ""}</small></td>
+                    <td style={{ maxWidth: 220 }}>
+                      <div><small>{mc.requirements || "—"}</small></div>
+                      <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>
+                        <Pill tone={formatSalesProgress(mc.sales_progress)}>{(mc.sales_progress || "new").replaceAll("_", " ")}</Pill>
+                        {mc.deal_status && <Pill tone={mc.deal_status === "won" ? "approved" : mc.deal_status === "lost" ? "rejected" : "pending"}>{mc.deal_status}</Pill>}
+                      </div>
+                    </td>
+                    <td>
+                      {mc.details_sent ? <div><small>Details: <b>{mc.details_sent}</b></small></div> : null}
+                      {mc.whatsapp_status ? <div><small>WA: {mc.whatsapp_status}</small></div> : null}
+                      {mc.quotation_status ? <div><small>Quote: {mc.quotation_status}</small></div> : null}
+                      {!mc.details_sent && !mc.whatsapp_status && !mc.quotation_status && <small className="muted">—</small>}
+                    </td>
+                    <td>
+                      <div><b>{mc.follow_up_date || "—"}</b></div>
+                      <div><small className="muted">{mc.last_activity_at ? `Last: ${new Date(mc.last_activity_at).toLocaleDateString()}` : (mc.last_status || "No activity")}</small></div>
+                    </td>
+                    <td>
+                      <small>{mc.source_file || "—"}</small>
+                      {mc.source_sheet && <div><small className="muted">{mc.source_sheet}</small></div>}
+                    </td>
                     <td>
                       <div className="button-row" style={{ gap: 4 }}>
                         <button
@@ -838,36 +955,69 @@ export function MarketingData({ onNotice }) {
                           className="secondary-button compact"
                           onClick={() => setEditingMc({ ...mc })}
                         >
-                          Update
+                          Edit
                         </button>
                       </div>
                     </td>
                   </tr>
                 ))}
-                {!marketingCompanies.items.length && <tr><td colSpan={18}><small className="muted">No marketing companies match the current filter.</small></td></tr>}
+                {!marketingCompanies.items.length && <tr><td colSpan={8}><small className="muted">No marketing companies match the current filter.</small></td></tr>}
               </tbody>
             </table>
           </div>
           {editingMc && (
-            <form className="panel form-panel" onSubmit={saveCompanyTracking} style={{ marginTop: 12 }}>
-              <div className="form-heading">
-                <div><div className="section-kicker">TRACK ACTIVITY</div><h4>{editingMc.company} (Original Status: {editingMc.raw_call_status || "—"})</h4></div>
-                <button type="button" className="secondary-button compact" onClick={() => setEditingMc(null)}>Close</button>
-              </div>
-              <div className="form-grid">
-                <input placeholder="Call Status" value={editingMc.call_status || ""} onChange={(e) => setEditingMc({ ...editingMc, call_status: e.target.value })} />
-                <input placeholder="Requirements" value={editingMc.requirements || ""} onChange={(e) => setEditingMc({ ...editingMc, requirements: e.target.value })} />
-                <input placeholder="Details Sent" value={editingMc.details_sent || ""} onChange={(e) => setEditingMc({ ...editingMc, details_sent: e.target.value })} />
-                <input placeholder="WhatsApp Status" value={editingMc.whatsapp_status || ""} onChange={(e) => setEditingMc({ ...editingMc, whatsapp_status: e.target.value })} />
-                <input placeholder="Quotation Status" value={editingMc.quotation_status || ""} onChange={(e) => setEditingMc({ ...editingMc, quotation_status: e.target.value })} />
-                <input type="date" placeholder="Follow-up Date" value={editingMc.follow_up_date || ""} onChange={(e) => setEditingMc({ ...editingMc, follow_up_date: e.target.value })} />
-                <select value={editingMc.sales_progress || "new"} onChange={(e) => setEditingMc({ ...editingMc, sales_progress: e.target.value })}>
-                  {salesProgressOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
-                </select>
-                <input placeholder="Next Action" value={editingMc.next_action || ""} onChange={(e) => setEditingMc({ ...editingMc, next_action: e.target.value })} />
-              </div>
-              <button type="submit" className="primary-button compact" disabled={editBusy}>{editBusy ? "Saving..." : "Save Activity"}</button>
-            </form>
+            <div style={{ position: "fixed", inset: 0, background: "rgba(15, 23, 42, 0.55)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 1000 }}>
+              <form className="panel" onSubmit={saveCompanyTracking} style={{ width: "100%", maxWidth: 680, padding: 20, borderRadius: 12, background: "var(--paper, #fff)" }}>
+                <div className="form-heading" style={{ marginBottom: 12 }}>
+                  <div>
+                    <div className="section-kicker">EDIT MARKETING SNAPSHOT</div>
+                    <h3 style={{ margin: 0 }}>{editingMc.company}</h3>
+                    <small className="muted">Original Excel Status: {editingMc.raw_call_status || "—"}</small>
+                  </div>
+                  <button type="button" className="secondary-button compact" onClick={() => setEditingMc(null)}><X size={14} /> Close</button>
+                </div>
+                <div className="form-grid" style={{ gap: 10 }}>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Call Status</span>
+                    <input value={editingMc.call_status || ""} onChange={(e) => setEditingMc({ ...editingMc, call_status: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Sales Progress</span>
+                    <select value={editingMc.sales_progress || "new"} onChange={(e) => setEditingMc({ ...editingMc, sales_progress: e.target.value })}>
+                      {salesProgressOptions.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                    </select>
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Requirements</span>
+                    <input value={editingMc.requirements || ""} onChange={(e) => setEditingMc({ ...editingMc, requirements: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Follow-up Date</span>
+                    <input type="date" value={editingMc.follow_up_date || ""} onChange={(e) => setEditingMc({ ...editingMc, follow_up_date: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Details Sent</span>
+                    <input value={editingMc.details_sent || ""} onChange={(e) => setEditingMc({ ...editingMc, details_sent: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>WhatsApp Status</span>
+                    <input value={editingMc.whatsapp_status || ""} onChange={(e) => setEditingMc({ ...editingMc, whatsapp_status: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Quotation Status</span>
+                    <input value={editingMc.quotation_status || ""} onChange={(e) => setEditingMc({ ...editingMc, quotation_status: e.target.value })} />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                    <span>Next Action</span>
+                    <input value={editingMc.next_action || ""} onChange={(e) => setEditingMc({ ...editingMc, next_action: e.target.value })} />
+                  </label>
+                </div>
+                <div className="button-row" style={{ marginTop: 14, justifyContent: "flex-end" }}>
+                  <button type="button" className="secondary-button" onClick={() => setEditingMc(null)}>Cancel</button>
+                  <button type="submit" className="primary-button" disabled={editBusy}>{editBusy ? "Saving..." : "Save Snapshot"}</button>
+                </div>
+              </form>
+            </div>
           )}
           <div className="table-toolbar" style={{ justifyContent: "space-between", marginTop: 8 }}>
             <small className="muted">Showing {marketingCompanies.items.length} of {marketingCompanies.total}</small>
