@@ -353,35 +353,41 @@ def dashboard_summary(
     # Critical chat notifications: Only high-priority actionable items
     critical_chat_notifications = []
     if instore_block.get("missing_links", 0) > 0:
-        critical_chat_notifications.append({
-            "id": "crit-instor-missing",
-            "type": "action_required",
-            "priority": "high",
-            "title": "Unlinked SCM Inquiries",
-            "message": f"{instore_block['missing_links']} incoming RFQ sender(s) are not linked in contacts.",
-            "cta_action": "Link SCM Contacts",
-            "route": "/contacts"
-        })
+        critical_chat_notifications.append(
+            {
+                "id": "crit-instor-missing",
+                "type": "action_required",
+                "priority": "high",
+                "title": "Unlinked SCM Inquiries",
+                "message": f"{instore_block['missing_links']} incoming RFQ sender(s) are not linked in contacts.",
+                "cta_action": "Link SCM Contacts",
+                "route": "/contacts",
+            }
+        )
     if erp_block.get("pending_followup", 0) > 0:
-        critical_chat_notifications.append({
-            "id": "crit-erp-followup",
-            "type": "dispatch_alert",
-            "priority": "high",
-            "title": "Pending Dispatch Follow-up",
-            "message": f"{erp_block['pending_followup']} dispatch orders pending follow-up with factory clients.",
-            "cta_action": "Review Dispatch",
-            "route": "/erp"
-        })
+        critical_chat_notifications.append(
+            {
+                "id": "crit-erp-followup",
+                "type": "dispatch_alert",
+                "priority": "high",
+                "title": "Pending Dispatch Follow-up",
+                "message": f"{erp_block['pending_followup']} dispatch orders pending follow-up with factory clients.",
+                "cta_action": "Review Dispatch",
+                "route": "/erp",
+            }
+        )
     if pending_field > 0:
-        critical_chat_notifications.append({
-            "id": "crit-field-approval",
-            "type": "approval_required",
-            "priority": "medium",
-            "title": "Field Updates Awaiting Review",
-            "message": f"{pending_field} field visit note(s) awaiting executive sign-off.",
-            "cta_action": "Review Field Log",
-            "route": "/field"
-        })
+        critical_chat_notifications.append(
+            {
+                "id": "crit-field-approval",
+                "type": "approval_required",
+                "priority": "medium",
+                "title": "Field Updates Awaiting Review",
+                "message": f"{pending_field} field visit note(s) awaiting executive sign-off.",
+                "cta_action": "Review Field Log",
+                "route": "/field",
+            }
+        )
 
     # Unified Field Operations Hub - derived from real visits, goals and
     # milestone events (no hardcoded milestone counts or narrative strings).
@@ -393,7 +399,9 @@ def dashboard_summary(
         .limit(200)
         .all()
     )
-    executives = sorted({(v.sales_person or "").strip() for v in visit_rows if (v.sales_person or "").strip()})
+    executives = sorted(
+        {(v.sales_person or "").strip() for v in visit_rows if (v.sales_person or "").strip()}
+    )
     field_hub = {
         "summary": {
             "total_historical_visits": len(visit_rows),

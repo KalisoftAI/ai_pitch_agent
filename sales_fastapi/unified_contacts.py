@@ -50,7 +50,17 @@ def _norm_name_key(value: str | None) -> str:
 
 def _is_imported_source(source: str | None) -> bool:
     s = (source or "").strip().lower()
-    return s in {"upload", "gcs", "import", "csv", "xlsx", "vcf", "workbook", "historical", "historical_graph"}
+    return s in {
+        "upload",
+        "gcs",
+        "import",
+        "csv",
+        "xlsx",
+        "vcf",
+        "workbook",
+        "historical",
+        "historical_graph",
+    }
 
 
 def _is_placeholder_email(email: str | None) -> bool:

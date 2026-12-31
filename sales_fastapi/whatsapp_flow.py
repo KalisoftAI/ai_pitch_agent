@@ -44,7 +44,9 @@ LOCAL_CONTACTS_CACHE = (
     ROOT_DIR / "gcs_data" / "sales-crm__Contacts-metadata__marketing_list_kalika-12-6.xlsx"
 )
 LOCAL_SAMPLES_CACHE = (
-    ROOT_DIR / "gcs_data" / "sample-whatsapp-msg__Kalika_WhatsApp_Persona_Based_Outreach_Samples.txt"
+    ROOT_DIR
+    / "gcs_data"
+    / "sample-whatsapp-msg__Kalika_WhatsApp_Persona_Based_Outreach_Samples.txt"
 )
 BUNDLED_SAMPLES_JSON = Path(__file__).with_name("data") / "whatsapp_samples.json"
 LOCAL_FLOW_DIR = ROOT_DIR / "data" / "all-metadata" / "whatsapp-flow"
@@ -296,7 +298,9 @@ def load_sample_whatsapp_library() -> dict[str, Any]:
                 for blob in blobs:
                     raw = gcs.download_blob(blob["name"])
                     if raw:
-                        parsed = parse_sample_whatsapp_library(raw.decode("utf-8", errors="replace"))
+                        parsed = parse_sample_whatsapp_library(
+                            raw.decode("utf-8", errors="replace")
+                        )
                         if parsed.get("templates"):
                             parsed["source"] = f"gs://{bucket}/{blob['name']}"
                             return parsed
@@ -412,7 +416,9 @@ def _local_model_enrich_links(
                 "templates": [
                     {"name": t.get("name"), "category": t.get("category")} for t in templates[:15]
                 ],
-                "return_format": {"routing": {"<template_name>": {"recommended_link_key": "<key>"}}},
+                "return_format": {
+                    "routing": {"<template_name>": {"recommended_link_key": "<key>"}}
+                },
             }
         )
         res = provider.generate(
@@ -541,9 +547,7 @@ def build_intermediate_links_json(
         }
         model_meta = {"provider": "deterministic", "model": "disabled", "status": "skipped"}
 
-    total_contacts = (
-        db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
-    )
+    total_contacts = db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
     approved_contacts = (
         db.query(MarketingCompany)
         .filter(
@@ -813,9 +817,7 @@ def build_whatsapp_dashboard_graph(
         try:
             if user:
                 total_contacts = (
-                    db.query(MarketingCompany)
-                    .filter(MarketingCompany.user_id == user.id)
-                    .count()
+                    db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
                     or total_contacts
                 )
                 total_templates = (
@@ -890,7 +892,13 @@ def build_whatsapp_dashboard_graph(
             "model": "ollama/qwen2.5:3b (local) with deterministic fallback",
             "output_json": "whatsapp_intermediate_links.json",
             "metrics": {
-                "dynamic_tokens": ["{{name}}", "{{company}}", "{{rate}}", "{{post_link}}", "{{catalog_url}}"],
+                "dynamic_tokens": [
+                    "{{name}}",
+                    "{{company}}",
+                    "{{rate}}",
+                    "{{post_link}}",
+                    "{{catalog_url}}",
+                ],
                 "tracked_catalog_url": CATALOGUE_LINK,
                 "company_profile_url": PROFILE_LINK,
                 "poly_calculator_url": POLY_CALC_LINK,
@@ -990,21 +998,96 @@ def build_whatsapp_dashboard_graph(
     ]
 
     edges = [
-        {"source": "gcs_marketing_workbook", "target": "segment_purchase_managers", "label": "Filters 336 Purchase Managers", "type": "data_flow"},
-        {"source": "gcs_marketing_workbook", "target": "segment_dedup_main", "label": "Deduplicates 516 Industrial Accounts", "type": "data_flow"},
-        {"source": "gcs_marketing_workbook", "target": "segment_south_region", "label": "Extracts 47 Southern Corridor Accounts", "type": "data_flow"},
-        {"source": "gcs_whatsapp_templates", "target": "intermediate_links_slm", "label": "Provides 14 Persona & Media Templates", "type": "context_feed"},
-        {"source": "segment_purchase_managers", "target": "intermediate_links_slm", "label": "Supplies Target Contact Persona", "type": "audience_feed"},
-        {"source": "segment_dedup_main", "target": "intermediate_links_slm", "label": "Supplies Industrial Packaging Leads", "type": "audience_feed"},
-        {"source": "segment_south_region", "target": "intermediate_links_slm", "label": "Supplies Regional Dispatch Targets", "type": "audience_feed"},
-        {"source": "intermediate_links_slm", "target": "anti_ban_rate_limiter", "label": "Submits Dynamic Links & Message Payload", "type": "payload_queue"},
-        {"source": "anti_ban_rate_limiter", "target": "gateway_wechaty_baileys", "label": "Automated Batch (<= 49 msgs, 8-20s delay)", "type": "automated_dispatch"},
-        {"source": "anti_ban_rate_limiter", "target": "assisted_wa_me_desk", "label": "Human Review & 1-Click Copy & Open", "type": "assisted_dispatch"},
-        {"source": "gateway_wechaty_baileys", "target": "telemetry_click_tracker", "label": "Emits Send/Delivered/Read Webhooks", "type": "telemetry"},
-        {"source": "assisted_wa_me_desk", "target": "telemetry_click_tracker", "label": "Records Manual wa.me Link Clicks", "type": "telemetry"},
-        {"source": "telemetry_click_tracker", "target": "erp_reports_sync", "label": "Correlates Inquiries with ERP Invoices & Dispatches", "type": "bi_reconciliation"},
-        {"source": "erp_reports_sync", "target": "business_outcomes_kpis", "label": "Calculates Repeat Order Frequency & Conversion Value", "type": "kpi_attribution"},
-        {"source": "telemetry_click_tracker", "target": "business_outcomes_kpis", "label": "Tracks Engagement Funnel & CTAs", "type": "conversion_funnel"},
+        {
+            "source": "gcs_marketing_workbook",
+            "target": "segment_purchase_managers",
+            "label": "Filters 336 Purchase Managers",
+            "type": "data_flow",
+        },
+        {
+            "source": "gcs_marketing_workbook",
+            "target": "segment_dedup_main",
+            "label": "Deduplicates 516 Industrial Accounts",
+            "type": "data_flow",
+        },
+        {
+            "source": "gcs_marketing_workbook",
+            "target": "segment_south_region",
+            "label": "Extracts 47 Southern Corridor Accounts",
+            "type": "data_flow",
+        },
+        {
+            "source": "gcs_whatsapp_templates",
+            "target": "intermediate_links_slm",
+            "label": "Provides 14 Persona & Media Templates",
+            "type": "context_feed",
+        },
+        {
+            "source": "segment_purchase_managers",
+            "target": "intermediate_links_slm",
+            "label": "Supplies Target Contact Persona",
+            "type": "audience_feed",
+        },
+        {
+            "source": "segment_dedup_main",
+            "target": "intermediate_links_slm",
+            "label": "Supplies Industrial Packaging Leads",
+            "type": "audience_feed",
+        },
+        {
+            "source": "segment_south_region",
+            "target": "intermediate_links_slm",
+            "label": "Supplies Regional Dispatch Targets",
+            "type": "audience_feed",
+        },
+        {
+            "source": "intermediate_links_slm",
+            "target": "anti_ban_rate_limiter",
+            "label": "Submits Dynamic Links & Message Payload",
+            "type": "payload_queue",
+        },
+        {
+            "source": "anti_ban_rate_limiter",
+            "target": "gateway_wechaty_baileys",
+            "label": "Automated Batch (<= 49 msgs, 8-20s delay)",
+            "type": "automated_dispatch",
+        },
+        {
+            "source": "anti_ban_rate_limiter",
+            "target": "assisted_wa_me_desk",
+            "label": "Human Review & 1-Click Copy & Open",
+            "type": "assisted_dispatch",
+        },
+        {
+            "source": "gateway_wechaty_baileys",
+            "target": "telemetry_click_tracker",
+            "label": "Emits Send/Delivered/Read Webhooks",
+            "type": "telemetry",
+        },
+        {
+            "source": "assisted_wa_me_desk",
+            "target": "telemetry_click_tracker",
+            "label": "Records Manual wa.me Link Clicks",
+            "type": "telemetry",
+        },
+        {
+            "source": "telemetry_click_tracker",
+            "target": "erp_reports_sync",
+            "label": "Correlates Inquiries with ERP Invoices & Dispatches",
+            "type": "bi_reconciliation",
+        },
+        {
+            "source": "erp_reports_sync",
+            "target": "business_outcomes_kpis",
+            "label": "Calculates Repeat Order Frequency & Conversion Value",
+            "type": "kpi_attribution",
+        },
+        {
+            "source": "telemetry_click_tracker",
+            "target": "business_outcomes_kpis",
+            "label": "Tracks Engagement Funnel & CTAs",
+            "type": "conversion_funnel",
+        },
     ]
 
     graph_payload = {
@@ -1031,4 +1114,3 @@ def build_whatsapp_dashboard_graph(
     }
     _save_flow_json("whatsapp_dashboard_graph.json", graph_payload)
     return graph_payload
-

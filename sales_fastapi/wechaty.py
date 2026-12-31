@@ -42,9 +42,7 @@ class WechatyGateway:
         self.token = token if token is not None else settings.WECHATY_GATEWAY_TOKEN
         self.timeout = timeout or settings.WECHATY_TIMEOUT_SECONDS
         self.waha_url = (waha_url if waha_url is not None else settings.WAHA_API_URL).rstrip("/")
-        self.waha_api_key = (
-            waha_api_key if waha_api_key is not None else settings.WAHA_API_KEY
-        )
+        self.waha_api_key = waha_api_key if waha_api_key is not None else settings.WAHA_API_KEY
         self.waha_session = waha_session or settings.WAHA_SESSION or "default"
 
     @property
@@ -164,7 +162,12 @@ class WechatyGateway:
                         "status": "scan_qr",
                     }
             except Exception as exc:  # noqa: BLE001
-                return {**health, "qr": "", "qr_data_url": "", "status": f"qr_error:{type(exc).__name__}"}
+                return {
+                    **health,
+                    "qr": "",
+                    "qr_data_url": "",
+                    "status": f"qr_error:{type(exc).__name__}",
+                }
 
         try:
             with httpx.Client(timeout=self.timeout) as client:
@@ -179,7 +182,9 @@ class WechatyGateway:
                         "logged_in": bool(h_data.get("logged_in")),
                         "qr": str(q_data.get("qr") or ""),
                         "qr_data_url": str(q_data.get("qr_data_url") or ""),
-                        "status": str(q_data.get("status") or h_data.get("status_text") or "scan_qr"),
+                        "status": str(
+                            q_data.get("status") or h_data.get("status_text") or "scan_qr"
+                        ),
                     }
                 return {
                     "available": bool(h_resp.status_code == 200),

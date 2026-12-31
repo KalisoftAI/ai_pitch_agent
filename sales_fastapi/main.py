@@ -21,6 +21,7 @@ from .routers import (
     customer_engagement_router,
     dashboard_router,
     email_router,
+    enhanced_import_router,
     erp_router,
     events_router,
     feedback_pipeline_router,
@@ -54,7 +55,6 @@ from .routers import (
     visits_router,
     voice_router,
     whatsapp_router,
-    enhanced_import_router,
 )
 from .routers.category_campaigns import router as category_campaigns_router
 from .routers.template_dispatch import router as template_dispatch_router
@@ -91,6 +91,8 @@ async def unhandled_exception_handler(request: Request, exc: Exception):
         status_code=500,
         content={"detail": f"Internal error on {request.url.path}: {type(exc).__name__}: {exc}"},
     )
+
+
 app.add_middleware(RequestGuardrailsMiddleware)
 app.add_middleware(
     CORSMiddleware,

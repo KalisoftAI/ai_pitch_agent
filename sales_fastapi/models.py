@@ -1061,7 +1061,9 @@ class CustomerStoryPoint(Base):
     status: Mapped[str] = mapped_column(String(32), default="ready", index=True)
     last_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class MarketingContentScript(Base):
@@ -1074,7 +1076,9 @@ class MarketingContentScript(Base):
     title: Mapped[str] = mapped_column(String(255), index=True)
     channel: Mapped[str] = mapped_column(String(64), default="instagram_reel", index=True)
     product_focus: Mapped[str] = mapped_column(String(128), default="stretch_film", index=True)
-    target_audience: Mapped[str] = mapped_column(String(255), default="Industrial Plant & Purchase Managers")
+    target_audience: Mapped[str] = mapped_column(
+        String(255), default="Industrial Plant & Purchase Managers"
+    )
     hook: Mapped[str] = mapped_column(Text, default="")
     visual_directions: Mapped[str] = mapped_column(Text, default="")
     audio_script: Mapped[str] = mapped_column(Text, default="")
@@ -1085,7 +1089,9 @@ class MarketingContentScript(Base):
     learning_notes: Mapped[str] = mapped_column(Text, default="")
     is_published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
-    updated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), onupdate=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.now(), onupdate=func.now()
+    )
 
 
 class SalesForecastRecord(Base):

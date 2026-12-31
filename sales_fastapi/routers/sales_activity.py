@@ -221,7 +221,9 @@ def deal_stage(
         raise HTTPException(status_code=400, detail="deal_status must be won, lost or open")
     if deal_status:
         company.deal_status = deal_status
-        company.sales_progress = deal_status if deal_status in ("won", "lost") else company.sales_progress
+        company.sales_progress = (
+            deal_status if deal_status in ("won", "lost") else company.sales_progress
+        )
     if payload.deal_value is not None and payload.deal_value >= 0:
         company.deal_value = float(payload.deal_value)
     if payload.closing_date:
@@ -234,7 +236,10 @@ def deal_stage(
         company.sales_progress = payload.sales_progress[:48]
 
     when = payload.occurred_at or (payload.closing_date or "")
-    detail = payload.deal_remarks or f"Deal {deal_status or company.sales_progress} for {company.company}"
+    detail = (
+        payload.deal_remarks
+        or f"Deal {deal_status or company.sales_progress} for {company.company}"
+    )
     record_activity(
         db,
         user.id,

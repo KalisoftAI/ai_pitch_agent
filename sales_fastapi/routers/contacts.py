@@ -13,8 +13,8 @@ from fastapi import (
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..contact_validation import normalize_email
 from ..config import settings
+from ..contact_validation import normalize_email
 from ..database import get_db
 from ..governance.audit import log_event
 from ..importer import normalise_record, records_from_bytes
@@ -62,7 +62,10 @@ def list_contacts(
     if q:
         like = f"%{q}%"
         query = query.filter(
-            Contact.company.ilike(like) | Contact.name.ilike(like) | Contact.email.ilike(like) | Contact.phone.ilike(like)
+            Contact.company.ilike(like)
+            | Contact.name.ilike(like)
+            | Contact.email.ilike(like)
+            | Contact.phone.ilike(like)
         )
     return query.order_by(Contact.created_at.desc()).offset(offset).limit(limit).all()
 
@@ -78,7 +81,11 @@ def create_contact(
     norm_phone = _norm_phone_10(payload.phone)
     storage_email = norm_email
     if not storage_email:
-        slug = norm_phone or _norm_name_key(payload.company or payload.name).replace(" ", "-")[:40] or "contact"
+        slug = (
+            norm_phone
+            or _norm_name_key(payload.company or payload.name).replace(" ", "-")[:40]
+            or "contact"
+        )
         storage_email = f"{slug}@placeholder.local"
 
     existing = (
@@ -410,7 +417,10 @@ def import_from_gcs(
             continue
         records = records_from_bytes(blob["name"], raw)
         done, missed = _insert_records(db, user, records, source="gcs", gcs_path=blob["name"])
+        db.commit()
         imported += done
         skipped += missed
-    db.commit()
+    from ..unified_contacts import invalidate_unified_cache
+
+    invalidate_unified_cache()
     return {"scanned": len(blobs), "imported": imported, "skipped": skipped, "prefix": prefix}

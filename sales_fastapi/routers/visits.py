@@ -67,7 +67,9 @@ class VisitUpdate(BaseModel):
 class SalesGoalIn(BaseModel):
     sales_person: str = Field(..., min_length=2, max_length=255)
     title: str = Field(..., min_length=2, max_length=255)
-    metric_type: str = Field(default="visits", max_length=64)  # visits, leads, trials, tonnage_kg, revenue_inr
+    metric_type: str = Field(
+        default="visits", max_length=64
+    )  # visits, leads, trials, tonnage_kg, revenue_inr
     target_value: float = Field(..., gt=0)
     current_value: float = Field(default=0.0, ge=0)
     unit: str = Field(default="", max_length=32)
@@ -119,7 +121,6 @@ def _goal_out(goal: SalesGoal) -> dict:
         "created_at": str(goal.created_at),
         "updated_at": str(goal.updated_at),
     }
-
 
 
 def _out(visit: CompanyVisit) -> dict:
@@ -320,7 +321,6 @@ SAMPLE_VISITS: list[dict] = [
 ]
 
 
-
 @router.post("/samples")
 def sync_sample_visits(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     created = 0
@@ -368,7 +368,6 @@ def create_visit(
     db.commit()
     db.refresh(visit)
     return _out(visit)
-
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +493,12 @@ def seed_default_goals(
         db.add(SalesGoal(user_id=user.id, **sample))
         created += 1
     db.commit()
-    return {"ok": True, "created": created, "existing": existing, "total": len(DEFAULT_EXECUTIVE_GOALS)}
+    return {
+        "ok": True,
+        "created": created,
+        "existing": existing,
+        "total": len(DEFAULT_EXECUTIVE_GOALS),
+    }
 
 
 @router.post("/goals/{goal_id}/refresh")
@@ -592,9 +596,14 @@ def _synthesize_offline_story(sales_person: str, company: str, raw_notes: str) -
     """Cost-effective zero-LLM deterministic extraction for instant response ($0.00)."""
     text = raw_notes.strip()
     urgency = "medium"
-    if any(k in text.lower() for k in ["urgent", "today", "immediately", "final rate", "approved", "rfq"]):
+    if any(
+        k in text.lower()
+        for k in ["urgent", "today", "immediately", "final rate", "approved", "rfq"]
+    ):
         urgency = "high"
-    elif any(k in text.lower() for k in ["next month", "later", "not interested", "budget constraint"]):
+    elif any(
+        k in text.lower() for k in ["next month", "later", "not interested", "budget constraint"]
+    ):
         urgency = "low"
 
     rate_match = re.search(r"(?:rate|price|rs\.?|inr)\s*[:=]?\s*([0-9.,]+)", text, re.IGNORECASE)
@@ -621,7 +630,9 @@ def _synthesize_offline_story(sales_person: str, company: str, raw_notes: str) -
     summary = f"{exec_name} completed on-site visit with {company or 'client'}. Discussed product specifications and supply schedule."
     executive_story = (
         f"{exec_name} engaged key decision makers at {company or 'client'}. "
-        f"Highlights: {text[:220]}..." if len(text) > 220 else f"{exec_name} engaged {company or 'client'}. Highlights: {text}"
+        f"Highlights: {text[:220]}..."
+        if len(text) > 220
+        else f"{exec_name} engaged {company or 'client'}. Highlights: {text}"
     )
 
     cta = "Submit formal quotation with rate card and schedule technical trial follow-up."
@@ -659,6 +670,7 @@ def synthesize_story(
 
     try:
         from ..llm.providers import GeminiProvider
+
         provider = GeminiProvider(api_key=settings.GEMINI_API_KEY)
         system_instruction = (
             "You are an industrial sales intelligence assistant for Kalika Enterprises "
@@ -682,6 +694,7 @@ def synthesize_story(
             json_mode=True,
         )
         import json
+
         parsed = json.loads(res.text)
         parsed["model_used"] = res.model
         parsed["cost_usd"] = 0.0004  # ultra-low flash-lite cost tier
@@ -721,49 +734,62 @@ def get_executive_stories(
     executives_data = []
     for cfg in exec_configs:
         exec_visits = [
-            v for v in all_visits
+            v
+            for v in all_visits
             if any(alias.lower() in (v.sales_person or "").lower() for alias in cfg["aliases"])
         ]
         exec_goals = [
-            g for g in all_goals
+            g
+            for g in all_goals
             if any(alias.lower() in (g.sales_person or "").lower() for alias in cfg["aliases"])
         ]
 
         recent_stories = []
         for v in sorted(exec_visits, key=lambda x: str(x.visit_date or ""), reverse=True)[:5]:
             synth = _synthesize_offline_story(cfg["name"], v.company, v.notes or v.purpose)
-            recent_stories.append({
-                "visit_id": v.id,
-                "company": v.company,
-                "visit_date": v.visit_date,
-                "meet_person": v.meet_person or "Purchase Lead",
-                "purpose": v.purpose,
-                "outcome": v.outcome,
-                "follow_up_date": v.follow_up_date,
-                "location": v.meet_home_location or v.map_location or cfg["territory"],
-                "executive_story": synth["executive_story"],
-                "urgency_level": synth["urgency_level"],
-                "recommended_cta": v.next_action or synth["recommended_cta"],
-                "deal_sentiment": synth["deal_sentiment"],
-                "media_count": len(v.media or []),
-            })
+            recent_stories.append(
+                {
+                    "visit_id": v.id,
+                    "company": v.company,
+                    "visit_date": v.visit_date,
+                    "meet_person": v.meet_person or "Purchase Lead",
+                    "purpose": v.purpose,
+                    "outcome": v.outcome,
+                    "follow_up_date": v.follow_up_date,
+                    "location": v.meet_home_location or v.map_location or cfg["territory"],
+                    "executive_story": synth["executive_story"],
+                    "urgency_level": synth["urgency_level"],
+                    "recommended_cta": v.next_action or synth["recommended_cta"],
+                    "deal_sentiment": synth["deal_sentiment"],
+                    "media_count": len(v.media or []),
+                }
+            )
 
         avg_goal_pct = (
-            round(sum(g.current_value / g.target_value * 100 for g in exec_goals if g.target_value > 0) / len(exec_goals), 1)
-            if exec_goals else 0.0
+            round(
+                sum(
+                    g.current_value / g.target_value * 100 for g in exec_goals if g.target_value > 0
+                )
+                / len(exec_goals),
+                1,
+            )
+            if exec_goals
+            else 0.0
         )
 
-        executives_data.append({
-            "name": cfg["name"],
-            "territory": cfg["territory"],
-            "focus_product": cfg["focus_product"],
-            "avatar_initials": cfg["avatar_initials"],
-            "avatar_color": cfg["avatar_color"],
-            "total_visits": len(exec_visits),
-            "active_goals": [_goal_out(g) for g in exec_goals],
-            "average_goal_achievement_pct": min(avg_goal_pct, 100.0),
-            "recent_stories": recent_stories,
-        })
+        executives_data.append(
+            {
+                "name": cfg["name"],
+                "territory": cfg["territory"],
+                "focus_product": cfg["focus_product"],
+                "avatar_initials": cfg["avatar_initials"],
+                "avatar_color": cfg["avatar_color"],
+                "total_visits": len(exec_visits),
+                "active_goals": [_goal_out(g) for g in exec_goals],
+                "average_goal_achievement_pct": min(avg_goal_pct, 100.0),
+                "recent_stories": recent_stories,
+            }
+        )
 
     return {
         "executives": executives_data,
@@ -849,5 +875,3 @@ async def upload_media(
     db.commit()
     db.refresh(visit)
     return item
-
-

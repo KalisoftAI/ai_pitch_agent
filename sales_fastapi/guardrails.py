@@ -44,7 +44,13 @@ class RequestGuardrailsMiddleware(BaseHTTPMiddleware):
             return JSONResponse(status_code=413, content={"detail": "Request body is too large"})
 
         if settings.RATE_LIMIT_ENABLED:
-            client = request.client.host if request.client else "unknown"
+            forwarded = request.headers.get("x-forwarded-for", "")
+            real_ip = request.headers.get("x-real-ip", "")
+            client = (
+                forwarded.split(",")[0].strip()
+                or real_ip.strip()
+                or (request.client.host if request.client else "unknown")
+            )
             if request.url.path == "/api/auth/google" and self._limited(
                 f"auth:{client}", settings.AUTH_RATE_LIMIT, 300
             ):
@@ -61,6 +67,7 @@ class RequestGuardrailsMiddleware(BaseHTTPMiddleware):
             )
             if (
                 request.url.path.startswith("/api/")
+                and request.url.path != "/api/health"
                 and not is_open_pixel
                 and not is_public_document
                 and self._limited(f"api:{client}", settings.API_RATE_LIMIT, 60)

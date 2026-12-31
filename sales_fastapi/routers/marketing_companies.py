@@ -55,14 +55,30 @@ DEFAULT_CUSTOMERS_PATH = "sales-contacts/customers.csv"
 # Canonical call-status values. The workbook stores 30+ free-text spellings;
 # normalising at import keeps filters, stats and dashboards consistent.
 CALL_STATUS_CANONICAL = (
-    ("not answered", ("not answered", "not answer", "call not received", "no answer", "not recieved")),
+    (
+        "not answered",
+        ("not answered", "not answer", "call not received", "no answer", "not recieved"),
+    ),
     ("invalid number", ("invalid number", "invalid no", "invalid", "wrong number", "wrong no")),
     ("busy", ("busy now", "busy", "busy later")),
     ("switched off", ("switched off", "switch off", "switchoff", "switched of")),
     ("not interested", ("not interested", "not intrested", "no interest")),
     ("call later", ("call later", "call afterwards", "call after", "call back")),
-    ("no requirement", ("no requirement", "no requirements", "no rerequirement", "no reuirements", "no req", "no requirment")),
-    ("details sent", ("details sent", "details send", "mail and company profile sent", "company profile sent")),
+    (
+        "no requirement",
+        (
+            "no requirement",
+            "no requirements",
+            "no rerequirement",
+            "no reuirements",
+            "no req",
+            "no requirment",
+        ),
+    ),
+    (
+        "details sent",
+        ("details sent", "details send", "mail and company profile sent", "company profile sent"),
+    ),
     ("reached", ("reached", "answered", "connected", "done", "positive", "converted")),
     ("quotation sent", ("quotation sent", "quote sent", "rate sent")),
     ("pending", ("pending", "new", "n/a", "na")),
@@ -70,7 +86,15 @@ CALL_STATUS_CANONICAL = (
 
 # Columns that only the workbook may refresh. Manual edits, call history, sales
 # stages, follow-ups and deal information are never touched by an import.
-SOURCE_REFRESH_FIELDS = ("phone", "phone_key", "email", "category", "call_status", "requirements", "contact_name")
+SOURCE_REFRESH_FIELDS = (
+    "phone",
+    "phone_key",
+    "email",
+    "category",
+    "call_status",
+    "requirements",
+    "contact_name",
+)
 
 _contacts_cache: tuple[float, list[dict[str, Any]]] | None = None
 _CONTACTS_CACHE_TTL = 60
@@ -349,8 +373,12 @@ def _map_main_list(headers: list[str], row: tuple) -> dict[str, Any] | None:
         return None
     return {
         "company": name,
-        "contact_name": _cell(_safe(row, _index(headers, "purchase_dept_contact", "contact person"))),
-        "phone": _cell(_safe(row, _index(headers, "contact", "purchase_dept_contact", "contact no.", "phone"))),
+        "contact_name": _cell(
+            _safe(row, _index(headers, "purchase_dept_contact", "contact person"))
+        ),
+        "phone": _cell(
+            _safe(row, _index(headers, "contact", "purchase_dept_contact", "contact no.", "phone"))
+        ),
         "email": _cell(_safe(row, _index(headers, "email", "purchase_dept_email"))),
         "category": _cell(_safe(row, _index(headers, "category"))),
         "call_status": _cell(_safe(row, _index(headers, "call status", "call status "))),
@@ -382,7 +410,9 @@ def _map_purchase_manager_list(headers: list[str], row: tuple) -> dict[str, Any]
     company = _cell(_safe(row, _index(headers, "company name", "company")))
     if not company:
         return None
-    contact_name = _cell(_safe(row, _index(headers, "purchse manager", "purchase manager", "contact")))
+    contact_name = _cell(
+        _safe(row, _index(headers, "purchse manager", "purchase manager", "contact"))
+    )
     phone = _cell(_safe(row, _index(headers, "contact no", "contact no.", "phone")))
     location_or_email = _cell(_safe(row, _index(headers, "location", "email")))
     email = location_or_email if "@" in location_or_email else ""
@@ -1162,7 +1192,9 @@ def update_marketing_company(
                 .first()
             )
             if collision is not None:
-                raise HTTPException(status_code=409, detail="A company with this name already exists")
+                raise HTTPException(
+                    status_code=409, detail="A company with this name already exists"
+                )
             company.company_key = new_key
         setattr(company, field, value if value is not None else "")
 
@@ -1179,7 +1211,12 @@ def update_marketing_company(
             contact_id=company.id,
             company_key=company.company_key,
             channel="crm",
-            outcome=str(changed.get("deal_status") or changed.get("sales_progress") or changed.get("funnel_stage") or "completed"),
+            outcome=str(
+                changed.get("deal_status")
+                or changed.get("sales_progress")
+                or changed.get("funnel_stage")
+                or "completed"
+            ),
             value_inr=float(company.deal_value or 0),
             detail=f"Updated {', '.join(sorted(activity_fields & set(changed)))}",
         )
@@ -1247,7 +1284,12 @@ def check_marketing_duplicate(
                 reasons.append("company")
             if p10 and _norm_phone_10(c.phone) == p10:
                 reasons.append("phone")
-            if em and c.email and not c.email.endswith("@placeholder.local") and normalize_email(c.email) == em:
+            if (
+                em
+                and c.email
+                and not c.email.endswith("@placeholder.local")
+                and normalize_email(c.email) == em
+            ):
                 reasons.append("email")
             if reasons:
                 key = f"contact:{c.id}"
@@ -1320,7 +1362,9 @@ def create_marketing_company(
             .first()
         )
     if existing is not None:
-        raise HTTPException(status_code=409, detail="A company with this name or phone already exists")
+        raise HTTPException(
+            status_code=409, detail="A company with this name or phone already exists"
+        )
 
     raw_status = (payload.call_status or "").strip()[:255]
     company = MarketingCompany(
@@ -1405,7 +1449,9 @@ async def import_marketing_companies(
     call_log_rows = _parse_call_log(raw)
     if preview:
         db.rollback()
-        sheets = sorted({(row.get("source_sheet") or "") for row in rows if row.get("source_sheet")})
+        sheets = sorted(
+            {(row.get("source_sheet") or "") for row in rows if row.get("source_sheet")}
+        )
         return MarketingImportResult(
             ok=True,
             imported=imported,

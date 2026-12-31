@@ -16,9 +16,8 @@ from collections import Counter
 from datetime import date, datetime, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from ..config import settings
@@ -43,7 +42,9 @@ GCS_PREFIX_SALES_NEW = "Contacts/Sales-new/"
 GCS_BUCKET_CRM = "sales-crm"
 GCS_PREFIX_INTELLIGENCE = "Sales_Intelligence_Analysis/"
 
-DEFAULT_INSTAGRAM_REEL = "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet"
+DEFAULT_INSTAGRAM_REEL = (
+    "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet"
+)
 
 # The 4 target numbers requested for live testing
 TEST_NUMBERS = [
@@ -323,9 +324,9 @@ class DynamicMessageGenerateIn(BaseModel):
     company_name: str = Field(default="Client Company")
     contact_person: str = Field(default="Sir / Ma'am")
     assigned_executive: str = Field(default="Chandrakant Gadekar")
-    tone: Literal["expressive_humor", "industrial_showcase", "video_reel", "emergency_direct", "custom"] = (
-        "expressive_humor"
-    )
+    tone: Literal[
+        "expressive_humor", "industrial_showcase", "video_reel", "emergency_direct", "custom"
+    ] = "expressive_humor"
     last_context: str = Field(default="")
     next_cta: str = Field(default="")
     pain_points: str = Field(default="")
@@ -350,7 +351,9 @@ class TestSendIn(BaseModel):
 
 class ContentScriptGenerateIn(BaseModel):
     topic: str = Field(default="23-micron High-Tensile Stretch Film Puncture Test")
-    channel: Literal["instagram_reel", "youtube_shorts", "linkedin_post", "whatsapp_broadcast"] = "instagram_reel"
+    channel: Literal["instagram_reel", "youtube_shorts", "linkedin_post", "whatsapp_broadcast"] = (
+        "instagram_reel"
+    )
     product_focus: str = Field(default="stretch_film")
     target_audience: str = Field(default="Industrial Plant & Purchase Managers")
     model: str = Field(default="gemini-2.5-flash-lite")
@@ -364,7 +367,9 @@ class ContentFeedbackIn(BaseModel):
 def _storypoint_out(sp: CustomerStoryPoint) -> dict[str, Any]:
     encoded_msg = urllib.parse.quote(sp.generated_message or "")
     phone_clean = re.sub(r"[^\d+]", "", sp.phone or "")
-    wa_me_url = f"https://wa.me/{phone_clean}?text={encoded_msg}" if phone_clean and encoded_msg else ""
+    wa_me_url = (
+        f"https://wa.me/{phone_clean}?text={encoded_msg}" if phone_clean and encoded_msg else ""
+    )
     return {
         "id": sp.id,
         "user_id": sp.user_id,
@@ -588,7 +593,9 @@ def list_storypoints(
             | (CustomerStoryPoint.location.ilike(s))
             | (CustomerStoryPoint.pain_points.ilike(s))
         )
-    points = query.order_by(CustomerStoryPoint.updated_at.desc(), CustomerStoryPoint.id.desc()).all()
+    points = query.order_by(
+        CustomerStoryPoint.updated_at.desc(), CustomerStoryPoint.id.desc()
+    ).all()
     return [_storypoint_out(p) for p in points]
 
 
@@ -800,7 +807,7 @@ def generate_marketing_content_script(
     # Deterministic generation or Gemini Flash-Lite
     if not settings.GEMINI_API_KEY or payload.model == "deterministic_offline_slm":
         if payload.channel in ("instagram_reel", "youtube_shorts"):
-            hook = f"⚡ Is your stretch film breaking on pallet edges? Here's the 300% elongation test from Kalika Enterprises!"
+            hook = "⚡ Is your stretch film breaking on pallet edges? Here's the 300% elongation test from Kalika Enterprises!"
             visuals = (
                 "[0-3s]: Close-up of manual stretch roll tearing vs Kalika 23-micron stretch film pulling smooth.\n"
                 "[3-15s]: High-speed pallet wrapper running at full speed in Ahmednagar MIDC plant.\n"
@@ -812,17 +819,19 @@ def generate_marketing_content_script(
                 "Kalika Enterprises manufactures 5-layer cast stretch films engineered for high-speed industrial palletizing. "
                 "Direct factory pricing with zero distributor markup."
             )
-            cta = f"Click the link in bio or DM us on WhatsApp at +91 9284238738 to get free trial rolls delivered to your factory!"
+            cta = "Click the link in bio or DM us on WhatsApp at +91 9284238738 to get free trial rolls delivered to your factory!"
             hashtags = "#IndustrialPackaging #StretchFilm #Manufacturing #PackagingSolutions #KalikaEnterprises"
         else:
-            hook = f"📦 Optimize Your Plant's Packaging Costs with Direct-from-Factory Supply | Kalika Enterprises"
+            hook = "📦 Optimize Your Plant's Packaging Costs with Direct-from-Factory Supply | Kalika Enterprises"
             visuals = "High-resolution product collage: Stretch Film, VCI Rust-Protection Bags, Heavy Duty BOPP Tapes."
             audio = (
                 "Kalika Enterprises delivers complete end-to-end industrial packaging solutions across MIDC Ahmednagar, Supa, and Ranjangaon. "
                 "From moisture-proof export bags to high-tensile packaging rolls."
             )
             cta = "Contact our field executive team directly at sales@kalikaindia.com or call +91 9284238738 for spot pricing."
-            hashtags = "#B2BManufacturing #PackagingSupply #IndustrialLogistics #MIDCAhmednagar #Kalika"
+            hashtags = (
+                "#B2BManufacturing #PackagingSupply #IndustrialLogistics #MIDCAhmednagar #Kalika"
+            )
         model_used = "deterministic_offline_slm"
     else:
         try:
@@ -856,7 +865,7 @@ def generate_marketing_content_script(
             model_used = payload.model
         except Exception as err:
             logger.warning("LLM Script gen failed, falling back to offline: %s", err)
-            hook = f"⚡ Testing 23-micron stretch film durability at Kalika Enterprises!"
+            hook = "⚡ Testing 23-micron stretch film durability at Kalika Enterprises!"
             visuals = "[0-10s]: Pallet stretch test. [10-30s]: Factory dispatch in Supa MIDC."
             audio = "High tensile strength, 300% pre-stretch elongation, zero static cling."
             cta = "WhatsApp us for factory rates: +91 9284238738"
@@ -970,21 +979,21 @@ def get_sales_forecast_and_readiness(
 
     won = [c for c in companies if (c.deal_status or c.sales_progress) == "won"]
     open_deals = [c for c in companies if c.deal_status == "open"]
-    pipeline_value = round(
-        sum(float(c.deal_value or 0) for c in won + open_deals), 2
-    )
+    pipeline_value = round(sum(float(c.deal_value or 0) for c in won + open_deals), 2)
     target_tonnage = round(
         sum(float(g.target_value or 0) for g in goals if "ton" in (g.metric_type or "").lower()),
         1,
     )
     forecasted_tonnage = round(
-        sum(goal_progress_from_activity(db, user.id, g) for g in goals if "ton" in (g.metric_type or "").lower()),
+        sum(
+            goal_progress_from_activity(db, user.id, g)
+            for g in goals
+            if "ton" in (g.metric_type or "").lower()
+        ),
         1,
     )
     readiness_score = (
-        round(min(forecasted_tonnage / target_tonnage * 100, 100), 1)
-        if target_tonnage > 0
-        else 0.0
+        round(min(forecasted_tonnage / target_tonnage * 100, 100), 1) if target_tonnage > 0 else 0.0
     )
 
     stage_counts = Counter((c.sales_progress or "new") for c in companies)
@@ -1013,16 +1022,16 @@ def get_sales_forecast_and_readiness(
         slot["visits"] += 1
     for slot in territory_breakdown.values():
         slot["readiness_pct"] = (
-            round(min(slot["actual"] / slot["target"] * 100, 100), 1)
-            if slot["target"] > 0
-            else 0.0
+            round(min(slot["actual"] / slot["target"] * 100, 100), 1) if slot["target"] > 0 else 0.0
         )
 
     # Recommendations derived from real due follow-ups / open deals (no canned text).
     today = date.today().isoformat()
     due = [
-        c for c in companies
-        if (c.follow_up_date or "")[:10] and (c.follow_up_date or "")[:10] <= today
+        c
+        for c in companies
+        if (c.follow_up_date or "")[:10]
+        and (c.follow_up_date or "")[:10] <= today
         and not c.follow_up_completed_at
     ]
     high_leverage_actions = [
@@ -1122,7 +1131,9 @@ def sync_storypoints_to_gcs(
         "synced_by": user.email,
         "total_storypoints": len(records),
         "by_executive": {
-            "Chandrakant Gadekar": len([r for r in records if "Chandrakant" in r["assigned_executive"]]),
+            "Chandrakant Gadekar": len(
+                [r for r in records if "Chandrakant" in r["assigned_executive"]]
+            ),
             "Vikas Kumbharkar": len([r for r in records if "Vikas" in r["assigned_executive"]]),
         },
         "by_stage": {
@@ -1148,7 +1159,9 @@ def sync_storypoints_to_gcs(
     crm_uploaded = False
 
     if primary_gcs.available:
-        primary_uploaded = primary_gcs.upload_bytes(payload.target_path, raw_bytes, content_type="application/json")
+        primary_uploaded = primary_gcs.upload_bytes(
+            payload.target_path, raw_bytes, content_type="application/json"
+        )
     if payload.include_intelligence_analysis and crm_gcs.available:
         crm_uploaded = crm_gcs.upload_bytes(
             f"{GCS_PREFIX_INTELLIGENCE}customer_storypoints_intelligence.json",
@@ -1203,7 +1216,9 @@ def get_storypoints_intelligence_summary(
         },
         "executives": {
             "Chandrakant Gadekar": {
-                "active_accounts": len([r for r in records if "Chandrakant" in r["assigned_executive"]]),
+                "active_accounts": len(
+                    [r for r in records if "Chandrakant" in r["assigned_executive"]]
+                ),
                 "territory": "IndoSpace Ranjangaon / Shirur MIDC corridor",
             },
             "Vikas Kumbharkar": {

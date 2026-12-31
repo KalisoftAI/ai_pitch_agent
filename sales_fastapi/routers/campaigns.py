@@ -66,7 +66,6 @@ SENDER_CONTEXT = {
 
 @lru_cache
 def _llm_router() -> ModelRouter:
-
     return ModelRouter()
 
 
@@ -179,7 +178,6 @@ def create_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-
     template = (
         db.query(MessageTemplate)
         .filter(
@@ -548,7 +546,6 @@ def _clicked_counts(db: Session, campaign_ids: list[int]) -> dict[int, int]:
 
 
 def _detail(db: Session, campaign: Campaign) -> CampaignDetail:
-
     messages = (
         db.query(CampaignMessage)
         .filter(CampaignMessage.campaign_id == campaign.id)
@@ -575,7 +572,6 @@ def _detail(db: Session, campaign: Campaign) -> CampaignDetail:
 
 @router.get("", response_model=list[CampaignOut])
 def list_campaigns(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-
     campaigns = (
         db.query(Campaign)
         .filter(Campaign.user_id == user.id)
@@ -796,7 +792,6 @@ def track_catalog(token: str, request: Request, db: Session = Depends(get_db)):
 def get_campaign(
     campaign_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-
     campaign = (
         db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.user_id == user.id).first()
     )
@@ -815,7 +810,6 @@ def edit_message(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-
     message = (
         db.query(CampaignMessage)
         .filter(
@@ -849,7 +843,6 @@ def edit_message(
 def approve_campaign(
     campaign_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-
     campaign = (
         db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.user_id == user.id).first()
     )
@@ -987,7 +980,6 @@ def send_campaign(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-
     campaign = (
         db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.user_id == user.id).first()
     )
@@ -1279,7 +1271,6 @@ def mark_opened(campaign_id: int, message_id: int, request: Request, db: Session
 def delete_campaign(
     campaign_id: int, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-
     campaign = (
         db.query(Campaign).filter(Campaign.id == campaign_id, Campaign.user_id == user.id).first()
     )

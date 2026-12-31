@@ -113,8 +113,7 @@ def _dedup_key(message: dict[str, Any], mailbox: str) -> str:
         seed = message_id
     else:
         seed = "|".join(
-            str(message.get(field) or "")
-            for field in ("from", "date", "subject", "uid")
+            str(message.get(field) or "") for field in ("from", "date", "subject", "uid")
         )
     return hashlib.sha256(f"{mailbox}|{seed}".encode("utf-8")).hexdigest()[:64]
 
@@ -136,11 +135,7 @@ def _credentials() -> tuple[str, str]:
 
 
 def _state(db: Session, mailbox: str) -> SalesOpsMailSyncState:
-    row = (
-        db.query(SalesOpsMailSyncState)
-        .filter(SalesOpsMailSyncState.mailbox == mailbox)
-        .first()
-    )
+    row = db.query(SalesOpsMailSyncState).filter(SalesOpsMailSyncState.mailbox == mailbox).first()
     if row is None:
         row = SalesOpsMailSyncState(mailbox=mailbox)
         db.add(row)
@@ -153,11 +148,7 @@ def auto_sync_due(db: Session, interval_seconds: int = 300) -> bool:
     mailbox, password = _credentials()
     if not mailbox or not password:
         return False
-    row = (
-        db.query(SalesOpsMailSyncState)
-        .filter(SalesOpsMailSyncState.mailbox == mailbox)
-        .first()
-    )
+    row = db.query(SalesOpsMailSyncState).filter(SalesOpsMailSyncState.mailbox == mailbox).first()
     if row is None or row.last_sync_at is None:
         return True
     elapsed = (datetime.utcnow() - row.last_sync_at).total_seconds()
@@ -166,7 +157,9 @@ def auto_sync_due(db: Session, interval_seconds: int = 300) -> bool:
 
 def _extractive_summary(subject: str, body: str) -> str:
     text = compact_text(body or "", 1200)
-    sentences = [part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if len(part.strip()) >= 12]
+    sentences = [
+        part.strip() for part in re.split(r"(?<=[.!?])\s+", text) if len(part.strip()) >= 12
+    ]
     picked: list[str] = []
     for sentence in sentences:
         picked.append(sentence)

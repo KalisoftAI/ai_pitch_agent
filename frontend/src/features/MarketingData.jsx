@@ -295,18 +295,23 @@ export function MarketingData({ onNotice }) {
     } finally {
       setBusy(false);
     }
-  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants, loadImportHistory, mcFilters, mcOffset, notify]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loadStatus, loadSales, loadContacts, loadReview, loadMarketingStats, loadMarketingCompanies, loadMarketingConstants, loadImportHistory]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
+  const initialArchiveFilterRef = React.useRef(true);
   useEffect(() => {
-    if (!status) return undefined;
+    if (initialArchiveFilterRef.current) {
+      initialArchiveFilterRef.current = false;
+      return undefined;
+    }
     const timer = setTimeout(() => {
       loadSales().catch((err) => setError(err.message));
       loadContacts().catch((err) => setError(err.message));
-    }, 250);
+    }, 300);
     return () => clearTimeout(timer);
-  }, [query, signalType, contactType, status, loadSales, loadContacts]);
+  }, [query, signalType, contactType, loadSales, loadContacts]);
 
   const exportJson = async () => {
     setBusy(true);

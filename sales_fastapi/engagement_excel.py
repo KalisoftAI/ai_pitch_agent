@@ -11,7 +11,6 @@ from difflib import SequenceMatcher
 from typing import Any
 
 import openpyxl
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .contact_validation import normalize_email, valid_email, valid_phone
@@ -42,20 +41,94 @@ TARGET_FIELDS: list[dict[str, str]] = [
 ]
 
 _HEADER_SYNONYMS: dict[str, tuple[str, ...]] = {
-    "company_name": ("company", "company name", "party name", "account", "organization", "firm", "client", "customer"),
-    "contact_person": ("contact person", "person", "contact name", "name", "poc", "owner", "director"),
-    "phone": ("phone", "mobile", "mobile no", "phone no", "contact no", "tel", "whatsapp", "whatsapp no", "number"),
+    "company_name": (
+        "company",
+        "company name",
+        "party name",
+        "account",
+        "organization",
+        "firm",
+        "client",
+        "customer",
+    ),
+    "contact_person": (
+        "contact person",
+        "person",
+        "contact name",
+        "name",
+        "poc",
+        "owner",
+        "director",
+    ),
+    "phone": (
+        "phone",
+        "mobile",
+        "mobile no",
+        "phone no",
+        "contact no",
+        "tel",
+        "whatsapp",
+        "whatsapp no",
+        "number",
+    ),
     "email": ("email", "e-mail", "mail", "email id", "email address"),
     "activity_type": ("activity", "activity type", "channel", "interaction"),
-    "activity_date": ("activity date", "date", "call date", "called on", "last activity", "updated on"),
-    "call_status": ("call status", "calling status", "status", "disposition", "engagement status", "outcome"),
-    "requirements": ("requirements", "requirement", "req", "needs", "spec", "specification", "product req"),
+    "activity_date": (
+        "activity date",
+        "date",
+        "call date",
+        "called on",
+        "last activity",
+        "updated on",
+    ),
+    "call_status": (
+        "call status",
+        "calling status",
+        "status",
+        "disposition",
+        "engagement status",
+        "outcome",
+    ),
+    "requirements": (
+        "requirements",
+        "requirement",
+        "req",
+        "needs",
+        "spec",
+        "specification",
+        "product req",
+    ),
     "product_interest": ("product interest", "product", "item", "film", "stretch film"),
-    "next_follow_up_date": ("follow up", "follow-up", "followup", "next follow up", "next follow-up", "follow up date", "callback"),
-    "remarks": ("remarks", "remark", "notes", "discussion", "discussion notes", "comment", "comments", "feedback"),
+    "next_follow_up_date": (
+        "follow up",
+        "follow-up",
+        "followup",
+        "next follow up",
+        "next follow-up",
+        "follow up date",
+        "callback",
+    ),
+    "remarks": (
+        "remarks",
+        "remark",
+        "notes",
+        "discussion",
+        "discussion notes",
+        "comment",
+        "comments",
+        "feedback",
+    ),
     "sales_progress": ("sales progress", "progress", "stage", "pipeline stage"),
     "deal_status": ("deal status", "deal", "lead status"),
-    "assigned_to": ("assigned", "assigned to", "executive", "owner", "salesperson", "rep", "team member"),
+    "assigned_to": (
+        "assigned",
+        "assigned to",
+        "executive",
+        "owner",
+        "salesperson",
+        "rep",
+        "team member",
+    ),
     "category": ("category", "industry", "segment", "sector"),
     "region": ("region", "city", "state", "location", "area", "zone"),
 }
@@ -185,7 +258,9 @@ def suggest_column_mapping(headers: list[str]) -> dict[str, str]:
     """Map canonical target field -> source Excel header name."""
     mapping: dict[str, str] = {}
     used_headers: set[str] = set()
-    cleaned_headers = [(h, re.sub(r"[\s_\-]+", " ", str(h).strip().lower())) for h in headers if str(h).strip()]
+    cleaned_headers = [
+        (h, re.sub(r"[\s_\-]+", " ", str(h).strip().lower())) for h in headers if str(h).strip()
+    ]
 
     # Exact / strong match pass first
     for field, synonyms in _HEADER_SYNONYMS.items():
@@ -218,7 +293,9 @@ def extract_rows_from_sheet(
     """Return (headers, list_of_row_dicts) using the first non-empty row as headers."""
     if not sheet_rows:
         return [], []
-    raw_headers = [str(h).strip() if h is not None else f"Column_{i + 1}" for i, h in enumerate(sheet_rows[0])]
+    raw_headers = [
+        str(h).strip() if h is not None else f"Column_{i + 1}" for i, h in enumerate(sheet_rows[0])
+    ]
     # Deduplicate header names cleanly
     seen: dict[str, int] = {}
     headers: list[str] = []
@@ -249,17 +326,21 @@ def build_row_fingerprint(
     raw_status: str,
     requirements: str,
 ) -> str:
-    payload = "|".join([
-        company_key or "",
-        activity_date or datetime.now(timezone.utc).date().isoformat(),
-        (activity_label or "").strip().lower(),
-        (raw_status or "").strip().lower(),
-        (requirements or "").strip().lower()[:120],
-    ])
+    payload = "|".join(
+        [
+            company_key or "",
+            activity_date or datetime.now(timezone.utc).date().isoformat(),
+            (activity_label or "").strip().lower(),
+            (raw_status or "").strip().lower(),
+            (requirements or "").strip().lower()[:120],
+        ]
+    )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:32]
 
 
-def _load_company_lookup(db: Session) -> tuple[
+def _load_company_lookup(
+    db: Session,
+) -> tuple[
     dict[str, MarketingCompany],
     dict[str, list[MarketingCompany]],
     dict[str, list[MarketingCompany]],
@@ -381,7 +462,9 @@ def inspect_and_validate_rows(
         email = normalize_email(_get(rec, "email"))
         activity_raw = _get(rec, "activity_type") or "Cold Call"
         activity_date_raw = _get(rec, "activity_date")
-        activity_date = parse_flexible_date(activity_date_raw) or datetime.now(timezone.utc).date().isoformat()
+        activity_date = (
+            parse_flexible_date(activity_date_raw) or datetime.now(timezone.utc).date().isoformat()
+        )
         call_status_raw = _get(rec, "call_status")
         requirements = _get(rec, "requirements")
         product_interest = _get(rec, "product_interest")
@@ -408,7 +491,9 @@ def inspect_and_validate_rows(
         company_key = _normalise_company_key(company_name)
         phone_key = _normalise_phone(phone)[1] if phone else ""
         _, activity_label = normalize_activity_type(activity_raw)
-        row_fp = build_row_fingerprint(company_key, activity_date, activity_label, call_status_raw, requirements)
+        row_fp = build_row_fingerprint(
+            company_key, activity_date, activity_label, call_status_raw, requirements
+        )
         is_duplicate_activity = row_fp in existing_source_refs
 
         # Tiered company matching
@@ -425,7 +510,11 @@ def inspect_and_validate_rows(
                 "phone": mc.phone or "",
                 "email": mc.email or "",
             }
-            if contact_person and mc.contact_name and contact_person.lower() != mc.contact_name.lower():
+            if (
+                contact_person
+                and mc.contact_name
+                and contact_person.lower() != mc.contact_name.lower()
+            ):
                 match_tier = "same_company_new_contact"
             else:
                 match_tier = "exact"
@@ -440,7 +529,11 @@ def inspect_and_validate_rows(
                     "phone": mc.phone or "",
                     "email": mc.email or "",
                 }
-                if company_key and mc.company_key and SequenceMatcher(None, company_key, mc.company_key).ratio() < 0.70:
+                if (
+                    company_key
+                    and mc.company_key
+                    and SequenceMatcher(None, company_key, mc.company_key).ratio() < 0.70
+                ):
                     match_tier = "ambiguous"
                     candidates = [matched_company]
                 else:
@@ -500,35 +593,39 @@ def inspect_and_validate_rows(
             elif match_tier == "ambiguous":
                 counts["ambiguous_matches"] += 1
 
-        preview_rows.append({
-            "row_number": row_num,
-            "row_fingerprint": row_fp,
-            "is_duplicate_activity": is_duplicate_activity,
-            "errors": errors,
-            "warnings": warnings,
-            "match_tier": match_tier,
-            "matched_company": matched_company,
-            "candidates": candidates,
-            "normalized": {
-                "company_name": company_name,
-                "contact_person": contact_person,
-                "phone": phone,
-                "email": email,
-                "activity_type": activity_label,
-                "activity_date": activity_date,
-                "call_status": _normalise_call_status(call_status_raw) if call_status_raw else "",
-                "raw_call_status": call_status_raw,
-                "requirements": requirements,
-                "product_interest": product_interest,
-                "next_follow_up_date": next_follow_up,
-                "remarks": remarks,
-                "sales_progress": sales_progress,
-                "deal_status": deal_status,
-                "assigned_to": assigned_to,
-                "category": category,
-                "region": region,
-            },
-        })
+        preview_rows.append(
+            {
+                "row_number": row_num,
+                "row_fingerprint": row_fp,
+                "is_duplicate_activity": is_duplicate_activity,
+                "errors": errors,
+                "warnings": warnings,
+                "match_tier": match_tier,
+                "matched_company": matched_company,
+                "candidates": candidates,
+                "normalized": {
+                    "company_name": company_name,
+                    "contact_person": contact_person,
+                    "phone": phone,
+                    "email": email,
+                    "activity_type": activity_label,
+                    "activity_date": activity_date,
+                    "call_status": _normalise_call_status(call_status_raw)
+                    if call_status_raw
+                    else "",
+                    "raw_call_status": call_status_raw,
+                    "requirements": requirements,
+                    "product_interest": product_interest,
+                    "next_follow_up_date": next_follow_up,
+                    "remarks": remarks,
+                    "sales_progress": sales_progress,
+                    "deal_status": deal_status,
+                    "assigned_to": assigned_to,
+                    "category": category,
+                    "region": region,
+                },
+            }
+        )
 
     return {
         "duplicate_file": prior_file_run,

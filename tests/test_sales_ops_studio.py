@@ -306,9 +306,7 @@ def test_instor_mail_sync_and_date_grouping(client, auth_headers, monkeypatch):
         lambda **kwargs: OfflineStorage(**kwargs),
     )
 
-    synced = client.post(
-        "/api/v1/sales-ops/mail/instor/sync", headers=auth_headers, json={}
-    )
+    synced = client.post("/api/v1/sales-ops/mail/instor/sync", headers=auth_headers, json={})
     assert synced.status_code == 200
     result = synced.json()
     assert result["status"] == "ok"
@@ -330,8 +328,6 @@ def test_instor_mail_sync_and_date_grouping(client, auth_headers, monkeypatch):
     assert first["received_time"] == "14:45"
     assert first["ai_summary"] == "AI summary of enquiry"
 
-    again = client.post(
-        "/api/v1/sales-ops/mail/instor/sync", headers=auth_headers, json={}
-    )
+    again = client.post("/api/v1/sales-ops/mail/instor/sync", headers=auth_headers, json={})
     assert again.status_code == 200
     assert again.json()["new"] == 0

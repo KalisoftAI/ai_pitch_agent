@@ -248,6 +248,7 @@ def send_mail(
     return result
 
 
+KALIKA_CATALOG_SENDER_EMAIL = "kalikaenterprises@gmail.com"
 STRETCH_CATALOG_BUCKET = "kalika_enterprises"
 STRETCH_CATALOG_BLOB = "docs/Kalika_enterprise_catalog.pdf"
 STRETCH_CATALOG_FILENAME = "Kalika_Enterprise_Stretch_Film_Catalog.pdf"
@@ -276,44 +277,63 @@ class SendCatalogIn(BaseModel):
     sender_key: str = Field(default="")
 
 
-def _resolve_catalog_sender(db: Session, user: User, sender_key: str = "") -> tuple[str, str, str, int]:
-    """Resolve SMTP host/port/user/password from configured sender or user's EmailConnection."""
-    if sender_key:
-        org = settings.gmail_organization(user.email, user.domain)
-        try:
-            addr, pw = settings.gmail_credentials_for_key(org, sender_key)
-            if addr and pw:
-                return (
-                    (settings.SMTP_HOST or "smtp.gmail.com").strip(),
-                    int(settings.SMTP_PORT or 587),
-                    addr,
-                    pw,
-                )
-        except ValueError:
-            pass
-    try:
-        addr, pw, _ih, sh, _ip, sp = _default_connection_credentials(user)
-        return sh, sp, addr, pw
-    except ValueError:
-        pass
-    # Fallback to Kalika official profile or user's saved EmailConnection
-    addr, pw = settings.gmail_credentials("kalika")
-    if addr and pw:
-        return (
-            (settings.SMTP_HOST or "smtp.gmail.com").strip(),
-            int(settings.SMTP_PORT or 587),
-            addr,
-            pw,
-        )
+def _resolve_catalog_sender(
+    db: Session, user: User, sender_key: str = ""
+) -> tuple[str, str, str, int]:
+    """Resolve SMTP host/port/user/password for kalikaenterprises@gmail.com.
+
+    Product Catalog emails must always be sent from the connected Kalika
+    Enterprises Gmail account (kalikaenterprises@gmail.com), never silently
+    falling back to another organization's sender.
+    """
+    from sqlalchemy import func
+
+    target_email = KALIKA_CATALOG_SENDER_EMAIL
+
+    # 1. Prefer an active/saved EmailConnection for kalikaenterprises@gmail.com
     conn = (
         db.query(EmailConnection)
-        .filter(EmailConnection.user_id == user.id)
-        .order_by(EmailConnection.id.desc())
+        .filter(
+            func.lower(EmailConnection.email_address) == target_email,
+            EmailConnection.secret_encrypted != "",
+        )
+        .order_by(
+            (EmailConnection.user_id == user.id).desc(),
+            EmailConnection.is_connected.desc(),
+            EmailConnection.id.desc(),
+        )
         .first()
     )
     if conn is not None:
-        return conn.smtp_host, conn.smtp_port, conn.email_address, decrypt_secret(conn.secret_encrypted)
-    raise HTTPException(status_code=503, detail="No configured SMTP sender credentials found")
+        pw = decrypt_secret(conn.secret_encrypted)
+        if pw:
+            return (
+                (conn.smtp_host or settings.SMTP_HOST or "smtp.gmail.com").strip(),
+                int(conn.smtp_port or settings.SMTP_PORT or 587),
+                conn.email_address,
+                pw,
+            )
+
+    # 2. Check configured Kalika Gmail env credentials matching kalikaenterprises@gmail.com
+    smtp_host = (settings.SMTP_HOST or "smtp.gmail.com").strip()
+    smtp_port = int(settings.SMTP_PORT or 587)
+    for addr_attr, pw_attr in (
+        ("GMAIL_ADDRESS_KALIKA2", "GMAIL_APP_PASSWORD_KALIKA2"),
+        ("GMAIL_ADDRESS_KALIKA", "GMAIL_APP_PASSWORD_KALIKA"),
+        ("GMAIL_ADDRESS", "GMAIL_APP_PASSWORD"),
+    ):
+        addr = (getattr(settings, addr_attr, "") or "").strip()
+        pw = (getattr(settings, pw_attr, "") or "").strip()
+        if addr.lower() == target_email and pw:
+            return smtp_host, smtp_port, addr, pw
+
+    raise HTTPException(
+        status_code=503,
+        detail=(
+            f"Kalika Enterprises Gmail account ({target_email}) is not connected "
+            "or missing SMTP credentials."
+        ),
+    )
 
 
 def _fetch_stretch_catalog_pdf() -> tuple[bytes, int]:
@@ -385,6 +405,7 @@ def send_stretch_film_catalog(
 ):
     """Send the Stretch Film Product Profile & Catalog email with GCS PDF attached."""
     from datetime import datetime, timezone
+
     from ..contact_validation import normalize_email, valid_email
     from ..models import Contact, MarketingCompany
     from ..sales_activity import invalidate_summary_cache, record_activity
@@ -412,6 +433,7 @@ def send_stretch_film_catalog(
             subject,
             rendered_body,
             from_email=from_addr,
+            retries=3,
             attachments=[(STRETCH_CATALOG_FILENAME, pdf_bytes, "application/pdf")],
         )
     except Exception as exc:  # noqa: BLE001
@@ -424,22 +446,16 @@ def send_stretch_film_catalog(
     ckey = _norm_name_key(company_name)
     linked_mc = (
         db.query(MarketingCompany)
-        .filter(
-            (MarketingCompany.email == recipient) | (MarketingCompany.company_key == ckey)
-        )
+        .filter((MarketingCompany.email == recipient) | (MarketingCompany.company_key == ckey))
         .first()
     )
-    linked_contact = (
-        db.query(Contact)
-        .filter(Contact.email == recipient)
-        .first()
-    )
+    linked_contact = db.query(Contact).filter(Contact.email == recipient).first()
     linked_id = linked_mc.id if linked_mc else (linked_contact.id if linked_contact else 0)
     linked_key = linked_mc.company_key if linked_mc else ckey
 
     detail_payload = (
         f"Type: Stretch Film Catalog | Company: {company_name} | "
-        f"To: {recipient} | Subject: {subject} | "
+        f"From: {from_addr} | To: {recipient} | Subject: {subject} | "
         f"Attachment: {STRETCH_CATALOG_FILENAME} ({pdf_size} bytes) | "
         f"Message-ID: {message_id}"
     )
@@ -465,6 +481,7 @@ def send_stretch_film_catalog(
         ip_address=request.client.host if request.client else "",
         detail={
             "company_name": company_name,
+            "sender_email": from_addr,
             "recipient_email": recipient,
             "subject": subject,
             "email_type": "Stretch Film Catalog",

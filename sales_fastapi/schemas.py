@@ -66,10 +66,7 @@ class ContactCreate(ContactBase):
 
     @model_validator(mode="after")
     def require_identifier(self):
-        if not any(
-            str(v or "").strip()
-            for v in (self.email, self.phone, self.name, self.company)
-        ):
+        if not any(str(v or "").strip() for v in (self.email, self.phone, self.name, self.company)):
             raise ValueError("Provide at least an email, phone, name, or company")
         return self
 

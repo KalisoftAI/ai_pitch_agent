@@ -206,10 +206,14 @@ def overview(
     orders = _orders(db, report_date)
     dispatch = _delivery(db, report_date)
     order_value = sum(float(r.total_value or 0) for r in orders)
-    scheduled, dispatched = db.query(
-        func.coalesce(func.sum(ErpDispatch.schedule_qty), 0),
-        func.coalesce(func.sum(ErpDispatch.dispatched_qty), 0),
-    ).filter(ErpDispatch.report_date == report_date).one()
+    scheduled, dispatched = (
+        db.query(
+            func.coalesce(func.sum(ErpDispatch.schedule_qty), 0),
+            func.coalesce(func.sum(ErpDispatch.dispatched_qty), 0),
+        )
+        .filter(ErpDispatch.report_date == report_date)
+        .one()
+    )
     scheduled = float(scheduled or 0)
     dispatched = float(dispatched or 0)
     companies = _company_rows(db, report_date)

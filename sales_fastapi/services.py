@@ -700,17 +700,55 @@ class MailSender:
             encoders.encode_base64(part)
             part.add_header("Content-Disposition", "attachment", filename=filename)
             msg.attach(part)
+        import time
+
         last_error = ""
-        for _attempt in range(max(1, retries)):
+        attempts = max(1, retries)
+        for attempt in range(attempts):
+            use_ssl = self.smtp_port == 465 or (
+                attempt > 0 and self.smtp_port == 587 and "SMTPServerDisconnected" in last_error
+            )
+            port = 465 if use_ssl and self.smtp_port == 587 else self.smtp_port
             try:
-                with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=30) as server:
-                    server.starttls()
-                    if self.user:
-                        server.login(self.user, self.password)
-                    server.send_message(msg)
+                if use_ssl:
+                    with smtplib.SMTP_SSL(self.smtp_host, port, timeout=30) as server:
+                        server.ehlo()
+                        if self.user:
+                            server.login(self.user, self.password)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(self.smtp_host, port, timeout=30) as server:
+                        server.ehlo()
+                        if server.has_extn("STARTTLS"):
+                            server.starttls()
+                            server.ehlo()
+                        if self.user:
+                            server.login(self.user, self.password)
+                        server.send_message(msg)
                 return {"sent": True, "to": to, "from": from_email, "message_id": message_id}
-            except Exception as exc:  # noqa: BLE001 - retry then surface
-                last_error = f"{type(exc).__name__}: {exc}"
+            except (
+                smtplib.SMTPAuthenticationError,
+                smtplib.SMTPRecipientsRefused,
+                smtplib.SMTPSenderRefused,
+            ) as exc:
+                detail = f"{type(exc).__name__}: {exc}"
+                if self.password:
+                    detail = detail.replace(self.password, "***")
+                raise RuntimeError(detail) from exc
+            except smtplib.SMTPDataError as exc:
+                detail = f"{type(exc).__name__}: {exc}"
+                if self.password:
+                    detail = detail.replace(self.password, "***")
+                if 500 <= int(getattr(exc, "smtp_code", 0) or 0) < 600:
+                    raise RuntimeError(detail) from exc
+                last_error = detail
+            except Exception as exc:  # noqa: BLE001 - retry transient errors then surface
+                detail = f"{type(exc).__name__}: {exc}"
+                if self.password:
+                    detail = detail.replace(self.password, "***")
+                last_error = detail
+            if attempt + 1 < attempts:
+                time.sleep(0.8 * (attempt + 1))
         raise RuntimeError(last_error or "SMTP send failed")
 
 

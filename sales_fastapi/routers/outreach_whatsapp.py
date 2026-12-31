@@ -507,9 +507,15 @@ def status(
             "api_url": baileys.base_url,
             "gateway": baileys.health(),
         },
-        "templates": db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count(),
-        "campaigns": db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count(),
-        "messages": db.query(OutreachWhatsAppMessage).filter(OutreachWhatsAppMessage.user_id == user.id).count(),
+        "templates": db.query(OutreachSmartTemplate)
+        .filter(OutreachSmartTemplate.user_id == user.id)
+        .count(),
+        "campaigns": db.query(OutreachWhatsAppCampaign)
+        .filter(OutreachWhatsAppCampaign.user_id == user.id)
+        .count(),
+        "messages": db.query(OutreachWhatsAppMessage)
+        .filter(OutreachWhatsAppMessage.user_id == user.id)
+        .count(),
     }
 
 
@@ -1066,7 +1072,9 @@ def send_campaign(
     )
     gateway = BaileysGateway() if integration == BAILEYS else WechatyGateway()
     if integration == BAILEYS and not gateway.configured:
-        raise HTTPException(status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)")
+        raise HTTPException(
+            status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)"
+        )
     sent = failed = 0
     for message in messages:
         if not message.phone:
@@ -1087,7 +1095,9 @@ def send_campaign(
             message.provider_id = str(result.get("messageId") or result.get("id", ""))
             message.status = "sent" if result.get("success", True) else "failed"
             message.sent_at = _now() if message.status == "sent" else None
-            message.error = "" if message.status == "sent" else str(result.get("error") or "Send failed")[:512]
+            message.error = (
+                "" if message.status == "sent" else str(result.get("error") or "Send failed")[:512]
+            )
             if message.status == "sent":
                 sent += 1
             else:
@@ -1117,7 +1127,9 @@ def send_campaign(
     return {**_campaign_out(campaign), "sent": sent, "failed": failed}
 
 
-def _mirror_outreach_activity(message: OutreachWhatsAppMessage, status: str = "", detail: str = "") -> None:
+def _mirror_outreach_activity(
+    message: OutreachWhatsAppMessage, status: str = "", detail: str = ""
+) -> None:
     """Mirror a REAL outreach WhatsApp status into the shared activity index."""
     from ..sales_activity import track_activity_safe
 
@@ -1495,14 +1507,14 @@ def get_whatsapp_flow_status(
     db: Session = Depends(get_db),
 ):
     quota = get_daily_quota(db)
-    contacts_count = (
-        db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
-    )
+    contacts_count = db.query(MarketingCompany).filter(MarketingCompany.user_id == user.id).count()
     templates_count = (
         db.query(OutreachSmartTemplate).filter(OutreachSmartTemplate.user_id == user.id).count()
     )
     campaigns_count = (
-        db.query(OutreachWhatsAppCampaign).filter(OutreachWhatsAppCampaign.user_id == user.id).count()
+        db.query(OutreachWhatsAppCampaign)
+        .filter(OutreachWhatsAppCampaign.user_id == user.id)
+        .count()
     )
     return {
         "status": "ready",
@@ -1649,4 +1661,3 @@ def get_whatsapp_dashboard_graph(
     db: Session = Depends(get_db),
 ):
     return build_whatsapp_dashboard_graph(db=db, user=user)
-

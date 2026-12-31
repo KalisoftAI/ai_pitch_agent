@@ -280,4 +280,3 @@ def test_whatsapp_flow_send_single_assisted(client, auth_headers):
     data = res.json()
     assert data["status"] == "assisted_ready"
     assert "https://wa.me/919405536016" in data["wa_me_url"]
-

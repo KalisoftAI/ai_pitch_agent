@@ -194,9 +194,7 @@ def kpi_overview(user: User = Depends(get_current_user), db: Session = Depends(g
     )
     campaigns = db.query(func.count(Campaign.id)).scalar() or 0
     messages_sent = (
-        db.query(func.count(CampaignMessage.id))
-        .filter(CampaignMessage.status == "sent")
-        .scalar()
+        db.query(func.count(CampaignMessage.id)).filter(CampaignMessage.status == "sent").scalar()
         or 0
     )
     whatsapp_queued = (
@@ -249,9 +247,7 @@ def kpi_pipeline(user: User = Depends(get_current_user), db: Session = Depends(g
 
     since = datetime.now(timezone.utc) - timedelta(days=7)
     new_last_7d = (
-        contact_q.filter(Contact.created_at >= since)
-        .with_entities(func.count(Contact.id))
-        .scalar()
+        contact_q.filter(Contact.created_at >= since).with_entities(func.count(Contact.id)).scalar()
         or 0
     )
     return {"by_intent": by_intent, "by_source": by_source, "new_last_7_days": new_last_7d}

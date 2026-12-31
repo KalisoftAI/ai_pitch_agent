@@ -22,7 +22,12 @@ async function request(path, options = {}) {
   const headers = { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) };
   const token = readToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(`${API}${path}`, { ...options, headers });
+  const isGet = !options.method || options.method.toUpperCase() === "GET";
+  let response = await fetch(`${API}${path}`, { ...options, headers });
+  if (isGet && [502, 503, 504].includes(response.status)) {
+    await new Promise((r) => setTimeout(r, 1200));
+    response = await fetch(`${API}${path}`, { ...options, headers });
+  }
   if (response.status === 401) {
     sessionStorage.removeItem("sales_token");
     window.dispatchEvent(new Event("auth-expired"));
@@ -166,7 +171,18 @@ function App() {
   );
 }
 
-async function requestPublicConfig() { const response = await fetch(`${API}/config`); if (!response.ok) throw new Error("API configuration unavailable"); return response.json(); }
+async function requestPublicConfig() {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch(`${API}/config`);
+    if (response.ok) return response.json();
+    if ([502, 503, 504].includes(response.status) && attempt < 2) {
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+      continue;
+    }
+    throw new Error("API configuration unavailable");
+  }
+  throw new Error("API configuration unavailable");
+}
 
 function LoadingScreen() { return <div className="loading-screen"><img src={KALISOFT_LOGO} alt="Kalisoft AI" className="brand-logo" /><span>Preparing your workspace...</span></div>; }
 

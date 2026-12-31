@@ -1,4 +1,4 @@
-﻿"""WhatsApp integration selector and Baileys API client.
+"""WhatsApp integration selector and Baileys API client.
 
 The existing Meta/Wechaty gateway remains the default integration.
 Baileys runs as a separate Node sidecar (WHATSAPP_API_SPEC.md) and is called
@@ -92,11 +92,15 @@ class BaileysGateway:
             headers["x-api-key"] = self.api_key
         return headers
 
-    def _request(self, method: str, path: str, *, json: Any = None, params: dict | None = None) -> Any:
+    def _request(
+        self, method: str, path: str, *, json: Any = None, params: dict | None = None
+    ) -> Any:
         url = f"{self.base_url}{path}"
         try:
             with httpx.Client(timeout=self.timeout) as client:
-                response = client.request(method, url, headers=self._headers(), json=json, params=params)
+                response = client.request(
+                    method, url, headers=self._headers(), json=json, params=params
+                )
         except httpx.HTTPError as exc:
             raise RuntimeError(f"Baileys API unavailable: {exc}") from exc
         if response.status_code >= 400:
@@ -122,7 +126,11 @@ class BaileysGateway:
 
     def health(self) -> dict[str, Any]:
         if not self.configured:
-            return {"available": False, "provider": "baileys", "reason": "BAILEYS_API_URL is not set"}
+            return {
+                "available": False,
+                "provider": "baileys",
+                "reason": "BAILEYS_API_URL is not set",
+            }
         try:
             status = self._request("GET", "/api/status")
             health = {}
@@ -138,10 +146,15 @@ class BaileysGateway:
                 "me": (status or {}).get("me"),
                 "qrAvailable": bool((status or {}).get("qrAvailable")),
                 "activeJobs": (status or {}).get("activeJobs", 0),
-                "uptimeSeconds": (status or {}).get("uptimeSeconds") or (health or {}).get("uptimeSeconds"),
+                "uptimeSeconds": (status or {}).get("uptimeSeconds")
+                or (health or {}).get("uptimeSeconds"),
             }
         except Exception as exc:  # noqa: BLE001 - health is best-effort
-            return {"available": False, "provider": "baileys", "error": f"{type(exc).__name__}: {exc}"}
+            return {
+                "available": False,
+                "provider": "baileys",
+                "error": f"{type(exc).__name__}: {exc}",
+            }
 
     def status(self) -> dict[str, Any]:
         return self._request("GET", "/api/status") or {}
@@ -158,7 +171,9 @@ class BaileysGateway:
     def send_message(self, payload: dict[str, Any]) -> dict[str, Any]:
         return self._request("POST", "/api/messages/send", json=payload) or {}
 
-    def send_text(self, to: str, text: str, *, idempotency_key: str | None = None) -> dict[str, Any]:
+    def send_text(
+        self, to: str, text: str, *, idempotency_key: str | None = None
+    ) -> dict[str, Any]:
         """Send a text message; ``idempotency_key`` is honoured by the GCS-backed sidecar."""
         payload: dict[str, Any] = {"to": to, "message": text}
         if idempotency_key:

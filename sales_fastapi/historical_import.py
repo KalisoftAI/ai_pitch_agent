@@ -9,7 +9,6 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from .contact_validation import normalize_email
 from .models import Contact, User
 
 

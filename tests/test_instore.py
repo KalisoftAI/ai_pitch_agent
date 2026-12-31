@@ -7,7 +7,6 @@ from sales_fastapi.instore_mail import build_insights
 from sales_fastapi.routers.instore import _filter_mails, _snapshot_context
 
 
-
 def test_gmail_credentials_fill_smtp_and_imap_defaults():
     config = Settings(
         _env_file=None,
@@ -285,7 +284,6 @@ def test_visit_samples_sync_is_idempotent(client, auth_headers):
     assert "IndoSpace" in jabil["meet_home_location"]
 
 
-
 def test_instore_mails_and_graph_endpoints(client, auth_headers, monkeypatch):
     snapshot = build_insights(
         [
@@ -352,7 +350,6 @@ def test_visits_stats_activity_update_delete(client, auth_headers):
     activity = client.get("/api/visits/activity", headers=auth_headers)
     assert activity.status_code == 200
     assert activity.json()["visits"] == 1
-
 
     updated = client.patch(
         f"/api/visits/{visit_id}",
@@ -496,4 +493,3 @@ def test_executive_stories_and_synthesizer(client, auth_headers):
     assert "executive_story" in synth
     assert synth["urgency_level"] in ("high", "medium", "low")
     assert "cost_usd" in synth
-

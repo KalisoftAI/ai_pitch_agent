@@ -1,9 +1,5 @@
 from __future__ import annotations
 
-import pytest
-from sales_fastapi.database import SessionLocal
-from sales_fastapi.models import CustomerStoryPoint, MarketingContentScript, SalesForecastRecord, User
-
 
 def test_storypoints_templates(client, auth_headers):
     resp = client.get("/api/storypoints/templates", headers=auth_headers)
@@ -114,7 +110,9 @@ def test_storypoints_dynamic_synthesis(client, auth_headers):
         "social_video_url": "https://www.instagram.com/reel/Dgr6CLDuyyJ/?utm_source=ig_web_button_share_sheet",
         "model": "deterministic_offline_slm",
     }
-    resp = client.post("/api/storypoints/synthesize-dynamic", headers=auth_headers, json=synth_payload)
+    resp = client.post(
+        "/api/storypoints/synthesize-dynamic", headers=auth_headers, json=synth_payload
+    )
     assert resp.status_code == 200
     synth_res = resp.json()
     assert "message" in synth_res
@@ -141,7 +139,9 @@ def test_test_recipients_and_send_whatsapp(client, auth_headers):
         "company_name": "Jabil India",
         "tone": "expressive_humor",
     }
-    send_resp = client.post("/api/storypoints/send-test-whatsapp", headers=auth_headers, json=send_payload)
+    send_resp = client.post(
+        "/api/storypoints/send-test-whatsapp", headers=auth_headers, json=send_payload
+    )
     assert send_resp.status_code == 200
     send_data = send_resp.json()
     assert send_data["ok"] is True
@@ -159,7 +159,9 @@ def test_marketing_content_script_generation_and_feedback(client, auth_headers):
         "target_audience": "Industrial Plant & Purchase Managers",
         "model": "deterministic_offline_slm",
     }
-    gen_resp = client.post("/api/storypoints/generate-content-script", headers=auth_headers, json=gen_payload)
+    gen_resp = client.post(
+        "/api/storypoints/generate-content-script", headers=auth_headers, json=gen_payload
+    )
     assert gen_resp.status_code == 200
     script = gen_resp.json()
     assert "id" in script

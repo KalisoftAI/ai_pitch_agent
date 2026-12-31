@@ -37,7 +37,6 @@ from ..whatsapp_integration import (
     get_selected_integration,
     normalize_integration,
     set_selected_integration,
-    verify_baileys_webhook_signature,
 )
 
 router = APIRouter(prefix="/whatsapp", tags=["whatsapp"])
@@ -75,7 +74,9 @@ def whatsapp_status(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    selected = normalize_integration(integration) if integration else get_selected_integration(db, user.id)
+    selected = (
+        normalize_integration(integration) if integration else get_selected_integration(db, user.id)
+    )
     payload = _existing_status(db, user)
     payload["integration"] = selected
     payload["selected_integration"] = selected
@@ -175,7 +176,9 @@ def _mirror_whatsapp(
     )
 
 
-def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: User, db: Session) -> WhatsAppSendResponse:
+def _send_via_existing(
+    payload: WhatsAppSendRequest, request: Request, user: User, db: Session
+) -> WhatsAppSendResponse:
     if not settings.WHATSAPP_ENABLED:
         raise HTTPException(status_code=503, detail="WhatsApp channel is disabled")
     gateway = WechatyGateway()
@@ -207,8 +210,12 @@ def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: Use
         commit=True,
     )
     _mirror_whatsapp(
-        user.id, payload.to, payload.text, result.get("status", "sent"),
-        f"whatsapp_message:{record.id}", message_id=str(result.get("id", "")),
+        user.id,
+        payload.to,
+        payload.text,
+        result.get("status", "sent"),
+        f"whatsapp_message:{record.id}",
+        message_id=str(result.get("id", "")),
     )
     return WhatsAppSendResponse(
         ok=True,
@@ -220,10 +227,14 @@ def _send_via_existing(payload: WhatsAppSendRequest, request: Request, user: Use
     )
 
 
-def _send_via_baileys(payload: WhatsAppSendRequest, request: Request, user: User, db: Session) -> WhatsAppSendResponse:
+def _send_via_baileys(
+    payload: WhatsAppSendRequest, request: Request, user: User, db: Session
+) -> WhatsAppSendResponse:
     gateway = BaileysGateway()
     if not gateway.configured:
-        raise HTTPException(status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)")
+        raise HTTPException(
+            status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)"
+        )
     # Persist the intent BEFORE sending so its id is a stable idempotency key.
     # The sidecar (GCS dedupe store) then refuses a second delivery on retries.
     record = WhatsAppMessage(
@@ -256,13 +267,20 @@ def _send_via_baileys(payload: WhatsAppSendRequest, request: Request, user: User
         resource_type="whatsapp",
         resource_id=str(record.id),
         ip_address=request.client.host if request.client else "",
-        detail={"to": payload.to, "gateway_id": result.get("messageId", ""), "integration": BAILEYS},
+        detail={
+            "to": payload.to,
+            "gateway_id": result.get("messageId", ""),
+            "integration": BAILEYS,
+        },
         commit=True,
     )
     _mirror_whatsapp(
-        user.id, payload.to, payload.text,
+        user.id,
+        payload.to,
+        payload.text,
         "sent" if result.get("success", True) else "failed",
-        f"whatsapp_message:{record.id}", message_id=str(result.get("messageId", "")),
+        f"whatsapp_message:{record.id}",
+        message_id=str(result.get("messageId", "")),
     )
     return WhatsAppSendResponse(
         ok=bool(result.get("success", True)),
@@ -281,7 +299,11 @@ def send_message(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    selected = normalize_integration(payload.integration) if payload.integration else get_selected_integration(db, user.id)
+    selected = (
+        normalize_integration(payload.integration)
+        if payload.integration
+        else get_selected_integration(db, user.id)
+    )
     if selected == BAILEYS:
         return _send_via_baileys(payload, request, user, db)
     return _send_via_existing(payload, request, user, db)
@@ -293,7 +315,12 @@ def baileys_status(user: User = Depends(get_current_user)):
     try:
         return gateway.status()
     except Exception as exc:  # noqa: BLE001
-        return {"connected": False, "connection": "unavailable", "error": str(exc), "available": False}
+        return {
+            "connected": False,
+            "connection": "unavailable",
+            "error": str(exc),
+            "available": False,
+        }
 
 
 @router.get("/baileys/qr")
@@ -306,9 +333,19 @@ def baileys_qr(user: User = Depends(get_current_user)):
 
 
 @router.post("/baileys/session/clear")
-def baileys_session_clear(request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def baileys_session_clear(
+    request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+):
     result = BaileysGateway().session_clear()
-    log_event(db, action="whatsapp.baileys.session_clear", actor_user_id=user.id, resource_type="whatsapp", ip_address=request.client.host if request.client else "", detail={"ok": bool(result)}, commit=True)
+    log_event(
+        db,
+        action="whatsapp.baileys.session_clear",
+        actor_user_id=user.id,
+        resource_type="whatsapp",
+        ip_address=request.client.host if request.client else "",
+        detail={"ok": bool(result)},
+        commit=True,
+    )
     return result
 
 
@@ -324,12 +361,24 @@ def baileys_number_check(payload: dict[str, Any], user: User = Depends(get_curre
 
 
 @router.post("/baileys/messages/send")
-def baileys_send_message(payload: dict[str, Any], request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def baileys_send_message(
+    payload: dict[str, Any],
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     gateway = BaileysGateway()
     if not gateway.configured:
-        raise HTTPException(status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)")
+        raise HTTPException(
+            status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)"
+        )
     to = str(payload.get("to") or "")
-    text = str(payload.get("message") or payload.get("text") or (payload.get("media") or {}).get("caption") or "[media]")
+    text = str(
+        payload.get("message")
+        or payload.get("text")
+        or (payload.get("media") or {}).get("caption")
+        or "[media]"
+    )
     record = WhatsAppMessage(
         user_id=user.id,
         phone_number=to,
@@ -353,19 +402,39 @@ def baileys_send_message(payload: dict[str, Any], request: Request, user: User =
     record.status = "sent" if result.get("success", True) else "failed"
     record.sent_at = datetime.utcnow()
     db.commit()
-    log_event(db, action="whatsapp.send", actor_user_id=user.id, resource_type="whatsapp", resource_id=str(record.id), ip_address=request.client.host if request.client else "", detail={"to": to, "integration": BAILEYS, "gateway_id": result.get("messageId", "")}, commit=True)
+    log_event(
+        db,
+        action="whatsapp.send",
+        actor_user_id=user.id,
+        resource_type="whatsapp",
+        resource_id=str(record.id),
+        ip_address=request.client.host if request.client else "",
+        detail={"to": to, "integration": BAILEYS, "gateway_id": result.get("messageId", "")},
+        commit=True,
+    )
     _mirror_whatsapp(
-        user.id, to, text, record.status, f"whatsapp_message:{record.id}",
+        user.id,
+        to,
+        text,
+        record.status,
+        f"whatsapp_message:{record.id}",
         message_id=str(result.get("messageId", "")),
     )
     return result
 
 
 @router.post("/baileys/messages/bulk")
-def baileys_bulk_send(payload: dict[str, Any], request: Request, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def baileys_bulk_send(
+    payload: dict[str, Any],
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
     gateway = BaileysGateway()
     if not gateway.configured:
-        raise HTTPException(status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)")
+        raise HTTPException(
+            status_code=503, detail="Baileys is not configured (set BAILEYS_API_URL)"
+        )
     body = dict(payload)
     options = dict(body.get("options") or {})
     if not options.get("idempotencyKey") and not body.get("idempotencyKey"):
@@ -380,7 +449,16 @@ def baileys_bulk_send(payload: dict[str, Any], request: Request, user: User = De
         result = gateway.bulk_send(body)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Baileys gateway error: {exc}") from exc
-    log_event(db, action="whatsapp.baileys.bulk", actor_user_id=user.id, resource_type="whatsapp", resource_id=str(result.get("jobId", "")), ip_address=request.client.host if request.client else "", detail={"count": len(payload.get("contacts") or []), "jobId": result.get("jobId")}, commit=True)
+    log_event(
+        db,
+        action="whatsapp.baileys.bulk",
+        actor_user_id=user.id,
+        resource_type="whatsapp",
+        resource_id=str(result.get("jobId", "")),
+        ip_address=request.client.host if request.client else "",
+        detail={"count": len(payload.get("contacts") or []), "jobId": result.get("jobId")},
+        commit=True,
+    )
     return result
 
 

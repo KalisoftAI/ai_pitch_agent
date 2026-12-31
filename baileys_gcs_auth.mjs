@@ -52,7 +52,13 @@ export class SessionConflictError extends Error {
 }
 
 const storage = new Storage();
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const isNotFound = (err) => err?.code === 404;
+const isRateLimited = (err) =>
+  err?.code === 429 ||
+  err?.code === 503 ||
+  String(err?.message || '').includes('gcs429') ||
+  String(err?.message || '').includes('exceeded the rate limit');
 const isPreconditionFailed = (err) =>
   err?.code === 412 ||
   err?.code === 409 ||
@@ -111,40 +117,76 @@ export async function createGcsAuthBackend(options = {}) {
 
   async function writeJson(name, data, ifGenerationMatch) {
     const file = bucket.file(name);
-    const opts = {
-      resumable: false,
-      contentType: 'application/json',
-      metadata: { cacheControl: 'no-store' },
-    };
-    if (ifGenerationMatch !== undefined) {
-      opts.preconditionOpts = { ifGenerationMatch };
-    }
-    try {
-      await file.save(JSON.stringify(data, BufferJSON.replacer), opts);
-    } catch (err) {
-      if (isPreconditionFailed(err)) {
-        throw new SessionConflictError(`GCS generation conflict on ${name}: another writer won`);
+    const body = JSON.stringify(data, BufferJSON.replacer);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const opts = {
+        resumable: false,
+        contentType: 'application/json',
+        metadata: { cacheControl: 'no-store' },
+      };
+      if (ifGenerationMatch !== undefined) {
+        opts.preconditionOpts = { ifGenerationMatch };
       }
-      throw err;
+      try {
+        await file.save(body, opts);
+        const [metadata] = await file.getMetadata();
+        return Number(metadata.generation);
+      } catch (err) {
+        if (isPreconditionFailed(err)) {
+          throw new SessionConflictError(`GCS generation conflict on ${name}: another writer won`);
+        }
+        if (isRateLimited(err) && attempt < 3) {
+          await sleep(1100 * (attempt + 1) + Math.floor(Math.random() * 400));
+          continue;
+        }
+        throw err;
+      }
     }
-    const [metadata] = await file.getMetadata();
-    return Number(metadata.generation);
   }
 
   async function remove(name) {
-    try {
-      await bucket.file(name).delete({ ignoreNotFound: true });
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        await bucket.file(name).delete({ ignoreNotFound: true });
+        return;
+      } catch (err) {
+        if (isNotFound(err)) return;
+        if (isRateLimited(err) && attempt < 3) {
+          await sleep(1100 * (attempt + 1) + Math.floor(Math.random() * 400));
+          continue;
+        }
+        throw err;
+      }
     }
   }
 
   // -------------------------------------------------------------------------
-  // AuthenticationState
+  // AuthenticationState (in-memory cache + per-object debounced GCS writes)
   // -------------------------------------------------------------------------
   const loaded = await readJson(credsName);
   const creds = loaded?.data || initAuthCreds();
   let credsGeneration = loaded?.generation ?? 0; // 0 => object does not exist yet
+
+  const KEY_DEBOUNCE_MS = Math.max(1100, Number(process.env.GCS_KEY_DEBOUNCE_MS || 1500));
+  const keyCache = new Map(); // name -> value | null
+  const pendingKeyValues = new Map(); // name -> value | null
+  const pendingKeyTimers = new Map(); // name -> Timeout
+
+  const flushKey = (name) => {
+    const timer = pendingKeyTimers.get(name);
+    if (timer) {
+      clearTimeout(timer);
+      pendingKeyTimers.delete(name);
+    }
+    if (!pendingKeyValues.has(name)) return Promise.resolve();
+    const val = pendingKeyValues.get(name);
+    pendingKeyValues.delete(name);
+    return track(
+      (val ? writeJson(name, val).then(() => undefined) : remove(name)).catch((err) => {
+        console.error(`[gcs-auth] key write failed for ${name}:`, err?.message || err);
+      }),
+    );
+  };
 
   const state = {
     creds,
@@ -153,8 +195,15 @@ export async function createGcsAuthBackend(options = {}) {
         const data = {};
         await Promise.all(
           ids.map(async (id) => {
-            const entry = await readJson(keyName(type, id));
-            let value = entry?.data;
+            const name = keyName(type, id);
+            let value;
+            if (keyCache.has(name)) {
+              value = keyCache.get(name);
+            } else {
+              const entry = await readJson(name);
+              value = entry?.data ?? null;
+              keyCache.set(name, value);
+            }
             if (type === 'app-state-sync-key' && value) {
               value = proto.Message.AppStateSyncKeyData.fromObject(value);
             }
@@ -164,25 +213,54 @@ export async function createGcsAuthBackend(options = {}) {
         return data;
       },
       set: async (data) => {
-        const tasks = [];
         for (const category in data) {
           for (const id in data[category]) {
             const value = data[category][id];
             const name = keyName(category, id);
-            tasks.push(track(value ? writeJson(name, value).then(() => undefined) : remove(name)));
+            keyCache.set(name, value ?? null);
+            pendingKeyValues.set(name, value ?? null);
+            const existingTimer = pendingKeyTimers.get(name);
+            if (existingTimer) clearTimeout(existingTimer);
+            pendingKeyTimers.set(
+              name,
+              setTimeout(() => {
+                flushKey(name);
+              }, KEY_DEBOUNCE_MS),
+            );
           }
         }
-        await Promise.all(tasks);
       },
     },
   };
 
-  const saveCreds = () =>
-    track(
-      (async () => {
+  let credsSaveQueue = Promise.resolve();
+  let credsTimer = null;
+  const writeCredsSerialized = () => {
+    credsSaveQueue = credsSaveQueue.then(async () => {
+      try {
         credsGeneration = await writeJson(credsName, creds, credsGeneration);
-      })(),
-    );
+      } catch (err) {
+        if (err instanceof SessionConflictError) {
+          const latest = await readJson(credsName);
+          credsGeneration = latest?.generation ?? 0;
+          credsGeneration = await writeJson(credsName, creds, credsGeneration);
+        } else {
+          console.error('[gcs-auth] saveCreds failed:', err?.message || err);
+        }
+      }
+    });
+    return track(credsSaveQueue);
+  };
+
+  const saveCreds = () => {
+    if (credsTimer) clearTimeout(credsTimer);
+    return new Promise((resolve) => {
+      credsTimer = setTimeout(() => {
+        credsTimer = null;
+        writeCredsSerialized().then(resolve, resolve);
+      }, 1000);
+    });
+  };
 
   // -------------------------------------------------------------------------
   // Singleton session lease (prevents two WhatsApp Web sockets / "Bad MAC")
@@ -294,7 +372,15 @@ export async function createGcsAuthBackend(options = {}) {
   }
 
   const flush = async () => {
-    // Wait for all in-flight writes; new writes may appear while we drain.
+    // Flush any debounced key/creds writes immediately before draining pending.
+    for (const name of [...pendingKeyTimers.keys()]) {
+      flushKey(name);
+    }
+    if (credsTimer) {
+      clearTimeout(credsTimer);
+      credsTimer = null;
+      writeCredsSerialized();
+    }
     for (let pass = 0; pass < 3 && pending.size; pass++) {
       await Promise.allSettled([...pending]);
     }

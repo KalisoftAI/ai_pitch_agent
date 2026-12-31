@@ -360,7 +360,9 @@ def goal_progress_from_activity(db: Session, user_id: int, goal: SalesGoal) -> f
     if person and not any((e.executive or "").strip() for e in events):
         own = events
     visits = db.query(CompanyVisit).filter(CompanyVisit.user_id == user_id).limit(20000).all()
-    own_visits = [v for v in visits if not person or person.lower() in (v.sales_person or "").lower()]
+    own_visits = [
+        v for v in visits if not person or person.lower() in (v.sales_person or "").lower()
+    ]
 
     if "visit" in metric:
         return float(len(own_visits))
@@ -369,7 +371,15 @@ def goal_progress_from_activity(db: Session, user_id: int, goal: SalesGoal) -> f
     if "call" in metric:
         return float(sum(_numeric_meta_calls(e) for e in own if e.activity_type == "call"))
     if "whatsapp" in metric or "message" in metric:
-        return float(len([e for e in own if e.activity_type == "whatsapp" and e.outcome in WHATSAPP_SENT_STATES]))
+        return float(
+            len(
+                [
+                    e
+                    for e in own
+                    if e.activity_type == "whatsapp" and e.outcome in WHATSAPP_SENT_STATES
+                ]
+            )
+        )
     if "deal" in metric or "won" in metric or "revenue" in metric:
         return float(len([e for e in own if e.activity_type == "deal" and e.outcome == "won"]))
     if "lead" in metric or "code" in metric:
@@ -388,9 +398,7 @@ def sales_activity_summary(db: Session, user_id: int, days: int = 30) -> dict[st
     today = date.today()
     cutoff = datetime.combine(today - timedelta(days=days - 1), datetime.min.time())
 
-    companies = (
-        db.query(MarketingCompany).filter(MarketingCompany.user_id == user_id).all()
-    )
+    companies = db.query(MarketingCompany).filter(MarketingCompany.user_id == user_id).all()
     total_contacts = (
         db.query(func.count(Contact.id)).filter(Contact.user_id == user_id).scalar() or 0
     )
@@ -441,7 +449,11 @@ def sales_activity_summary(db: Session, user_id: int, days: int = 30) -> dict[st
         if follow_date < today.isoformat():
             overdue += 1
     completed_events = len(
-        [e for e in in_range if e.activity_type == "follow_up" and e.outcome in ("completed", "done")]
+        [
+            e
+            for e in in_range
+            if e.activity_type == "follow_up" and e.outcome in ("completed", "done")
+        ]
     )
     follow_up_history = sorted(
         (_activity_out(e) for e in in_range if e.activity_type == "follow_up"),
@@ -453,9 +465,7 @@ def sales_activity_summary(db: Session, user_id: int, days: int = 30) -> dict[st
     won = [c for c in companies if (c.deal_status or c.sales_progress) == "won"]
     lost = [c for c in companies if (c.deal_status or c.sales_progress) == "lost"]
     total_deal_value = round(sum(float(c.deal_value or 0) for c in won), 2)
-    erp_order_value = (
-        db.query(func.coalesce(func.sum(ErpOrder.total_value), 0.0)).scalar() or 0.0
-    )
+    erp_order_value = db.query(func.coalesce(func.sum(ErpOrder.total_value), 0.0)).scalar() or 0.0
 
     funnel_counts = Counter(c.funnel_stage or "awareness" for c in companies)
     funnel = [
@@ -468,7 +478,14 @@ def sales_activity_summary(db: Session, user_id: int, days: int = 30) -> dict[st
 
     # Executive performance from real activity + field goals.
     exec_map: dict[str, dict[str, Any]] = defaultdict(
-        lambda: {"executive": "", "calls": 0, "whatsapp_sent": 0, "deals_won": 0, "deal_value": 0.0, "activities": 0}
+        lambda: {
+            "executive": "",
+            "calls": 0,
+            "whatsapp_sent": 0,
+            "deals_won": 0,
+            "deal_value": 0.0,
+            "activities": 0,
+        }
     )
     for e in in_range:
         name = (e.executive or "").strip()
@@ -491,7 +508,9 @@ def sales_activity_summary(db: Session, user_id: int, days: int = 30) -> dict[st
     executives = sorted(exec_map.values(), key=lambda x: x["activities"], reverse=True)[:20]
 
     # Daily / weekly / monthly activity (real event timestamps).
-    daily: dict[str, dict[str, int]] = defaultdict(lambda: {"calls": 0, "whatsapp": 0, "follow_ups": 0, "deals": 0, "total": 0})
+    daily: dict[str, dict[str, int]] = defaultdict(
+        lambda: {"calls": 0, "whatsapp": 0, "follow_ups": 0, "deals": 0, "total": 0}
+    )
     weekly: dict[str, int] = Counter()
     monthly: dict[str, int] = Counter()
     for e in in_range:

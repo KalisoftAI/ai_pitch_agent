@@ -24,7 +24,6 @@ from sqlalchemy.orm import Session
 from ..database import get_db
 from ..engagement_excel import (
     TARGET_FIELDS,
-    build_row_fingerprint,
     compute_sha256,
     extract_rows_from_sheet,
     inspect_and_validate_rows,
@@ -33,7 +32,7 @@ from ..engagement_excel import (
     parse_flexible_date,
     suggest_column_mapping,
 )
-from ..models import Contact, JourneyEvent, MarketingCompany, SyncRun
+from ..models import JourneyEvent, MarketingCompany, SyncRun
 from ..routers.enhanced_import import (
     CALL_STATUS_CANONICAL,
     FUNNEL_STAGES,
@@ -240,7 +239,8 @@ def list_sales(
         if company and not _contains(signal.get("company"), company):
             continue
         if q and not any(
-            _contains(signal.get(field), q) for field in ("company", "original_text", "normalized_text", "sender")
+            _contains(signal.get(field), q)
+            for field in ("company", "original_text", "normalized_text", "sender")
         ):
             continue
         filtered.append(signal)
@@ -321,7 +321,9 @@ def marketing_stats(user=Depends(get_current_user), db: Session = Depends(get_db
     from sqlalchemy import func
 
     total = db.query(MarketingCompany).count()
-    unique_companies = db.query(func.count(func.distinct(MarketingCompany.company_key))).scalar() or 0
+    unique_companies = (
+        db.query(func.count(func.distinct(MarketingCompany.company_key))).scalar() or 0
+    )
 
     by_call_status: dict[str, int] = {}
     for status_val, cnt in (
@@ -358,7 +360,9 @@ def marketing_stats(user=Depends(get_current_user), db: Session = Depends(get_db
     pending = db.query(MarketingCompany).filter(MarketingCompany.deal_status == "pending").count()
 
     # Recent activity from JourneyEvent
-    recent_activities = db.query(JourneyEvent).order_by(JourneyEvent.occurred_at.desc()).limit(10).all()
+    recent_activities = (
+        db.query(JourneyEvent).order_by(JourneyEvent.occurred_at.desc()).limit(10).all()
+    )
 
     return {
         "data_source": "database",
@@ -388,9 +392,13 @@ def marketing_stats(user=Depends(get_current_user), db: Session = Depends(get_db
 def marketing_constants(user=Depends(get_current_user)):
     """Return canonical marketing constants for frontend use."""
     return {
-        "call_status": [{"value": v, "label": v.replace("_", " ").title()} for v, _ in CALL_STATUS_CANONICAL],
+        "call_status": [
+            {"value": v, "label": v.replace("_", " ").title()} for v, _ in CALL_STATUS_CANONICAL
+        ],
         "funnel_stage": [{"value": v, "label": v.replace("_", " ").title()} for v in FUNNEL_STAGES],
-        "sales_progress": [{"value": v, "label": v.replace("_", " ").title()} for v in SALES_PROGRESS],
+        "sales_progress": [
+            {"value": v, "label": v.replace("_", " ").title()} for v in SALES_PROGRESS
+        ],
     }
 
 
@@ -450,7 +458,9 @@ def list_marketing_companies(
         query = query.filter(MarketingCompany.quotation_status.ilike(f"%{quotation_status}%"))
     if follow_up_status == "due":
         today = datetime.now().date().isoformat()
-        query = query.filter(MarketingCompany.follow_up_date != "", MarketingCompany.follow_up_date <= today)
+        query = query.filter(
+            MarketingCompany.follow_up_date != "", MarketingCompany.follow_up_date <= today
+        )
     elif follow_up_status == "upcoming":
         today = datetime.now().date().isoformat()
         query = query.filter(MarketingCompany.follow_up_date > today)
@@ -476,7 +486,9 @@ def list_marketing_companies(
             query = query.filter(
                 MarketingCompany.call_status.ilike("%interested%")
                 | MarketingCompany.raw_call_status.ilike("%interested%")
-                | MarketingCompany.sales_progress.in_(["quote_sent", "rate_requested", "requirements_requested", "won"])
+                | MarketingCompany.sales_progress.in_(
+                    ["quote_sent", "rate_requested", "requirements_requested", "won"]
+                )
             )
         elif quick_filter == "catalog_shared":
             query = query.filter(
@@ -584,7 +596,9 @@ def _resolve_or_create_company(
 
     if not mc:
         if not company_name.strip():
-            raise HTTPException(status_code=400, detail="company_name is required when creating a new company")
+            raise HTTPException(
+                status_code=400, detail="company_name is required when creating a new company"
+            )
         mc = MarketingCompany(
             user_id=user_id,
             company_key=company_key,
@@ -683,10 +697,18 @@ def create_daily_activity(
         region=payload.region,
     )
 
-    occurred_dt = parse_occurred_at(payload.occurred_at) if payload.occurred_at else datetime.now(timezone.utc)
+    occurred_dt = (
+        parse_occurred_at(payload.occurred_at)
+        if payload.occurred_at
+        else datetime.now(timezone.utc)
+    )
     activity_canon, activity_label = normalize_activity_type(payload.activity_type)
-    follow_up_iso = parse_flexible_date(payload.next_follow_up_date) or payload.next_follow_up_date.strip()
-    executive = (payload.assigned_to or getattr(user, "name", "") or getattr(user, "email", "") or "Team").strip()
+    follow_up_iso = (
+        parse_flexible_date(payload.next_follow_up_date) or payload.next_follow_up_date.strip()
+    )
+    executive = (
+        payload.assigned_to or getattr(user, "name", "") or getattr(user, "email", "") or "Team"
+    ).strip()
 
     meta = {
         "company_id": mc.id,
@@ -706,7 +728,9 @@ def create_daily_activity(
     }
 
     prev_last = mc.last_activity_at
-    detail_parts = [p for p in [payload.requirements.strip(), payload.discussion_notes.strip()] if p]
+    detail_parts = [
+        p for p in [payload.requirements.strip(), payload.discussion_notes.strip()] if p
+    ]
     je = record_activity(
         db,
         user.id,
@@ -796,20 +820,24 @@ def get_company_engagement_history(
     timeline = []
     for ev in events:
         meta = ev.meta or {}
-        timeline.append({
-            "id": ev.id,
-            "occurred_at": ev.occurred_at.isoformat() if ev.occurred_at else (ev.created_at.isoformat() if ev.created_at else None),
-            "activity_type": meta.get("activity_label") or ev.event or ev.activity_type,
-            "channel": ev.channel or ev.activity_type,
-            "status": meta.get("raw_status") or ev.outcome or "",
-            "requirements": meta.get("requirements") or "",
-            "product_interest": meta.get("product_interest") or "",
-            "discussion_notes": meta.get("discussion_notes") or ev.detail or "",
-            "next_follow_up_date": meta.get("next_follow_up_date") or "",
-            "sales_progress": meta.get("sales_progress") or ev.stage or "",
-            "assigned_to": meta.get("assigned_to") or ev.executive or "",
-            "source_ref": ev.source_ref or "",
-        })
+        timeline.append(
+            {
+                "id": ev.id,
+                "occurred_at": ev.occurred_at.isoformat()
+                if ev.occurred_at
+                else (ev.created_at.isoformat() if ev.created_at else None),
+                "activity_type": meta.get("activity_label") or ev.event or ev.activity_type,
+                "channel": ev.channel or ev.activity_type,
+                "status": meta.get("raw_status") or ev.outcome or "",
+                "requirements": meta.get("requirements") or "",
+                "product_interest": meta.get("product_interest") or "",
+                "discussion_notes": meta.get("discussion_notes") or ev.detail or "",
+                "next_follow_up_date": meta.get("next_follow_up_date") or "",
+                "sales_progress": meta.get("sales_progress") or ev.stage or "",
+                "assigned_to": meta.get("assigned_to") or ev.executive or "",
+                "source_ref": ev.source_ref or "",
+            }
+        )
 
     return {
         "company": {
@@ -855,7 +883,9 @@ async def inspect_engagement_excel(
     try:
         sheets = parse_excel_bytes(raw_bytes, filename)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not parse Excel workbook: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Could not parse Excel workbook: {exc}"
+        ) from exc
 
     sheet_names = list(sheets.keys())
     if not sheet_names:
@@ -916,7 +946,9 @@ async def commit_engagement_excel(
     try:
         sheets = parse_excel_bytes(raw_bytes, filename)
     except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Could not parse Excel workbook: {exc}") from exc
+        raise HTTPException(
+            status_code=400, detail=f"Could not parse Excel workbook: {exc}"
+        ) from exc
 
     sheet_names = list(sheets.keys())
     if not sheet_names:
@@ -1009,7 +1041,12 @@ async def commit_engagement_excel(
 
         occurred_dt = parse_occurred_at(norm["activity_date"])
         activity_canon, activity_label = normalize_activity_type(norm["activity_type"])
-        executive = (norm["assigned_to"] or getattr(user, "name", "") or getattr(user, "email", "") or "Excel Import").strip()
+        executive = (
+            norm["assigned_to"]
+            or getattr(user, "name", "")
+            or getattr(user, "email", "")
+            or "Excel Import"
+        ).strip()
 
         meta = {
             "company_id": mc.id,
@@ -1096,12 +1133,14 @@ def get_engagement_import_history(
             det = json.loads(r.detail) if r.detail else {}
         except Exception:
             det = {}
-        items.append({
-            "id": r.id,
-            "status": r.status,
-            "started_at": r.started_at.isoformat() if r.started_at else None,
-            "finished_at": r.finished_at.isoformat() if r.finished_at else None,
-            "records_synced": det.get("activities_logged", 0),
-            "details": det,
-        })
+        items.append(
+            {
+                "id": r.id,
+                "status": r.status,
+                "started_at": r.started_at.isoformat() if r.started_at else None,
+                "finished_at": r.finished_at.isoformat() if r.finished_at else None,
+                "records_synced": det.get("activities_logged", 0),
+                "details": det,
+            }
+        )
     return {"items": items}

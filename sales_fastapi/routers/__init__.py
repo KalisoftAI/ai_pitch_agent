@@ -8,6 +8,7 @@ from .contacts import router as contacts_router
 from .customer_engagement import router as customer_engagement_router
 from .dashboard import router as dashboard_router
 from .email import router as email_router
+from .enhanced_import import router as enhanced_import_router
 from .erp import router as erp_router
 from .events import router as events_router
 from .feedback import router as feedback_router
@@ -23,7 +24,6 @@ from .media import router as media_router
 from .ops import router as ops_router
 from .outreach_forms import router as outreach_forms_router
 from .outreach_whatsapp import router as outreach_whatsapp_router
-from .enhanced_import import router as enhanced_import_router
 from .public_links import router as public_links_router
 from .sales import router as sales_router
 from .sales_activity import router as sales_activity_router

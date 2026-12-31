@@ -8,7 +8,7 @@ from io import BytesIO
 
 import openpyxl
 
-from sales_fastapi.models import JourneyEvent, MarketingCompany
+from sales_fastapi.models import MarketingCompany
 
 
 def _build_xlsx(headers: list[str], rows: list[list[object]]) -> bytes:
@@ -78,17 +78,25 @@ def test_daily_activity_append_only_history_and_snapshot_ordering(client, auth_h
     )
     assert res3.status_code == 200, res3.text
 
-    hist = client.get(f"/api/customer-engagement/companies/{company_id}/history", headers=auth_headers)
+    hist = client.get(
+        f"/api/customer-engagement/companies/{company_id}/history", headers=auth_headers
+    )
     assert hist.status_code == 200, hist.text
     data = hist.json()
     assert data["total_activities"] == 3
-    assert [t["activity_type"] for t in data["timeline"]] == ["WhatsApp", "Follow-up Call", "Cold Call"]
+    assert [t["activity_type"] for t in data["timeline"]] == [
+        "WhatsApp",
+        "Follow-up Call",
+        "Cold Call",
+    ]
     # Latest snapshot should remain 31 Dec catalog_sent
     assert data["company"]["sales_progress"] == "catalog_sent"
     assert data["company"]["follow_up_date"] == "2027-01-03"
 
 
-def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, auth_headers, db_session):
+def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(
+    client, auth_headers, db_session
+):
     # Seed an existing company to test Tier 1 / Tier 2 / Tier 3 matching
     seed = client.post(
         "/api/customer-engagement/activities",
@@ -109,18 +117,48 @@ def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, a
         ["Party Name", "POC", "Mobile No", "Calling Status", "Needs", "Date", "Follow Up"],
         [
             # Tier 2: same company, different contact person
-            ["Omega Polymers Pvt Ltd", "Priya Sharma", "9811122233", "Interested", "23 Micron Stretch Film", "2026-12-28", "2026-12-30"],
+            [
+                "Omega Polymers Pvt Ltd",
+                "Priya Sharma",
+                "9811122233",
+                "Interested",
+                "23 Micron Stretch Film",
+                "2026-12-28",
+                "2026-12-30",
+            ],
             # New company
-            ["Zenith Cartons", "Vikram Rao", "9899001122", "Catalog Shared", "Machine Grade Film", "2026-12-28", "2027-01-02"],
+            [
+                "Zenith Cartons",
+                "Vikram Rao",
+                "9899001122",
+                "Catalog Shared",
+                "Machine Grade Film",
+                "2026-12-28",
+                "2027-01-02",
+            ],
             # Tier 3 ambiguous: different company name sharing Omega's phone
-            ["Completely Different Name", "Rohan", "9811122233", "Busy", "Stretch Film", "2026-12-28", ""],
+            [
+                "Completely Different Name",
+                "Rohan",
+                "9811122233",
+                "Busy",
+                "Stretch Film",
+                "2026-12-28",
+                "",
+            ],
         ],
     )
 
     inspect_res = client.post(
         "/api/customer-engagement/excel/inspect",
         headers=auth_headers,
-        files={"file": ("daily_calls.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        files={
+            "file": (
+                "daily_calls.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
     )
     assert inspect_res.status_code == 200, inspect_res.text
     insp = inspect_res.json()
@@ -134,7 +172,13 @@ def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, a
     commit_res = client.post(
         "/api/customer-engagement/excel/commit",
         headers=auth_headers,
-        files={"file": ("daily_calls.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        files={
+            "file": (
+                "daily_calls.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
         data={
             "sheet_name": insp["selected_sheet"],
             "mapping_json": json.dumps(insp["active_mapping"]),
@@ -153,7 +197,13 @@ def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, a
     re_inspect = client.post(
         "/api/customer-engagement/excel/inspect",
         headers=auth_headers,
-        files={"file": ("daily_calls.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        files={
+            "file": (
+                "daily_calls.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
     )
     assert re_inspect.status_code == 200
     re_data = re_inspect.json()
@@ -164,7 +214,13 @@ def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, a
     re_commit = client.post(
         "/api/customer-engagement/excel/commit",
         headers=auth_headers,
-        files={"file": ("daily_calls.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        files={
+            "file": (
+                "daily_calls.xlsx",
+                xlsx_bytes,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
         data={
             "sheet_name": insp["selected_sheet"],
             "mapping_json": json.dumps(insp["active_mapping"]),
@@ -186,10 +242,15 @@ def test_excel_inspect_commit_duplicate_protection_and_tiered_matching(client, a
     mc.follow_up_date = today
     db_session.commit()
 
-    qf_today = client.get("/api/customer-engagement/marketing-companies?quick_filter=today_followups", headers=auth_headers)
+    qf_today = client.get(
+        "/api/customer-engagement/marketing-companies?quick_filter=today_followups",
+        headers=auth_headers,
+    )
     assert qf_today.status_code == 200
     assert any(item["id"] == existing_id for item in qf_today.json()["items"])
 
-    qf_interested = client.get("/api/customer-engagement/marketing-companies?quick_filter=interested", headers=auth_headers)
+    qf_interested = client.get(
+        "/api/customer-engagement/marketing-companies?quick_filter=interested", headers=auth_headers
+    )
     assert qf_interested.status_code == 200
     assert any(item["id"] == existing_id for item in qf_interested.json()["items"])

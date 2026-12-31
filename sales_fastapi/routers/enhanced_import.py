@@ -3,15 +3,11 @@
 Analyzes the marketing_list_kalika18.xlsx workbook structure and imports
 records into marketing_companies table with contact matching.
 """
+
 from __future__ import annotations
 
-import csv
-import itertools
-import json
 import re
-import time
-from datetime import date, datetime
-from io import BytesIO, StringIO
+from io import BytesIO
 from typing import Any
 
 from fastapi import (
@@ -24,24 +20,17 @@ from fastapi import (
     Request,
     UploadFile,
 )
-from pydantic import BaseModel, Field
-from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from ..contact_validation import normalize_email, valid_email, valid_phone
+from ..contact_validation import normalize_email
 from ..database import get_db
-from ..governance.audit import log_event
 from ..models import Contact, MarketingCompany, User
-from ..sales_activity import apply_call_log, invalidate_summary_cache, record_activity
+from ..sales_activity import invalidate_summary_cache
 from ..schemas import (
-    MarketingCompanyCreate,
-    MarketingCompanyOut,
-    MarketingCompanyUpdate,
     MarketingImportResult,
 )
 from ..security import get_current_user
-from ..services import AppDataStore, GCSStorage
-
+from ..services import GCSStorage
 
 router = APIRouter(prefix="/enhanced-import", tags=["enhanced-import"])
 
@@ -49,20 +38,44 @@ router = APIRouter(prefix="/enhanced-import", tags=["enhanced-import"])
 # Canonical call-status values (same as existing marketing_companies.py)
 # -------------------------------------------------------------------------- #
 CALL_STATUS_CANONICAL = (
-    ("not answered", ("not answered", "not answer", "call not received", "no answer", "not recieved")),
+    (
+        "not answered",
+        ("not answered", "not answer", "call not received", "no answer", "not recieved"),
+    ),
     ("invalid number", ("invalid number", "invalid no", "invalid", "wrong number", "wrong no")),
     ("busy", ("busy now", "busy", "busy later")),
     ("switched off", ("switched off", "switch off", "switchoff", "switched of")),
     ("not interested", ("not interested", "not intrested", "no interest")),
     ("call later", ("call later", "call afterwards", "call after", "call back")),
-    ("no requirement", ("no requirement", "no requirements", "no rerequirement", "no reuirements", "no req", "no requirment")),
-    ("details sent", ("details sent", "details send", "mail and company profile sent", "company profile sent")),
+    (
+        "no requirement",
+        (
+            "no requirement",
+            "no requirements",
+            "no rerequirement",
+            "no reuirements",
+            "no req",
+            "no requirment",
+        ),
+    ),
+    (
+        "details sent",
+        ("details sent", "details send", "mail and company profile sent", "company profile sent"),
+    ),
     ("reached", ("reached", "answered", "connected", "done", "positive", "converted")),
     ("quotation sent", ("quotation sent", "quote sent", "rate sent")),
     ("pending", ("pending", "new", "n/a", "na")),
 )
 
-SOURCE_REFRESH_FIELDS = ("phone", "phone_key", "email", "category", "call_status", "requirements", "contact_name")
+SOURCE_REFRESH_FIELDS = (
+    "phone",
+    "phone_key",
+    "email",
+    "category",
+    "call_status",
+    "requirements",
+    "contact_name",
+)
 
 FUNNEL_STAGES = ("awareness", "interest", "decision", "action")
 SALES_PROGRESS = (
@@ -150,6 +163,7 @@ def _index(headers: list[str], *candidates: str) -> int:
 # Workbook mappers for marketing_list_kalika18.xlsx
 # -------------------------------------------------------------------------- #
 
+
 def _map_company_contact(headers: list[str], row: tuple) -> dict[str, Any] | None:
     """Map a company contact row."""
     name = _cell(_safe(row, _index(headers, "company", "company name")))
@@ -157,9 +171,25 @@ def _map_company_contact(headers: list[str], row: tuple) -> dict[str, Any] | Non
         return None
     return {
         "company": name,
-        "contact_name": _cell(_safe(row, _index(headers, "contact person", "purchase_dept_contact", "contact"))),
-        "phone": _cell(_safe(row, _index(headers, "phone", "contact", "purchase_dept_contact", "contact no.", "contact no."))),
-        "email": _cell(_safe(row, _index(headers, "email", "email no.", "email no. ", "purchase_dept_email"))),
+        "contact_name": _cell(
+            _safe(row, _index(headers, "contact person", "purchase_dept_contact", "contact"))
+        ),
+        "phone": _cell(
+            _safe(
+                row,
+                _index(
+                    headers,
+                    "phone",
+                    "contact",
+                    "purchase_dept_contact",
+                    "contact no.",
+                    "contact no.",
+                ),
+            )
+        ),
+        "email": _cell(
+            _safe(row, _index(headers, "email", "email no.", "email no. ", "purchase_dept_email"))
+        ),
         "category": _cell(_safe(row, _index(headers, "category", "category "))),
         "call_status": _cell(_safe(row, _index(headers, "call status", "call status "))),
         "requirements": _cell(_safe(row, _index(headers, "requirements"))),
@@ -324,6 +354,7 @@ def _map_dec_enquiries(headers: list[str], row: tuple) -> dict[str, Any] | None:
 # Parse the new marketing_list_kalika18.xlsx workbook
 # -------------------------------------------------------------------------- #
 
+
 def _parse_new_workbook(raw: bytes) -> dict[str, list[dict[str, Any]]]:
     """Parse marketing_list_kalika18.xlsx into typed sheet records."""
     from openpyxl import load_workbook
@@ -386,6 +417,7 @@ def _parse_new_workbook(raw: bytes) -> dict[str, list[dict[str, Any]]]:
 # Safe upsert with contact matching
 # -------------------------------------------------------------------------- #
 
+
 def _find_or_create_marketing_company(
     db: Session,
     user_id: int,
@@ -412,19 +444,27 @@ def _find_or_create_marketing_company(
 
     # Fallback: match by company name (ilike)
     if target is None:
-        target = db.query(MarketingCompany).filter(
-            MarketingCompany.user_id == user_id,
-            MarketingCompany.company.ilike(company),
-        ).first()
+        target = (
+            db.query(MarketingCompany)
+            .filter(
+                MarketingCompany.user_id == user_id,
+                MarketingCompany.company.ilike(company),
+            )
+            .first()
+        )
 
     # Fallback: match by contact with same email
     if target is None and email:
         contact_with_email = db.query(Contact).filter(Contact.email == email).first()
         if contact_with_email:
-            target = db.query(MarketingCompany).filter(
-                MarketingCompany.user_id == user_id,
-                MarketingCompany.company.ilike(contact_with_email.company),
-            ).first()
+            target = (
+                db.query(MarketingCompany)
+                .filter(
+                    MarketingCompany.user_id == user_id,
+                    MarketingCompany.company.ilike(contact_with_email.company),
+                )
+                .first()
+            )
 
     if target is None:
         # Create new MarketingCompany
@@ -458,7 +498,16 @@ def _find_or_create_marketing_company(
         "requirements": 100_000,
         "next_action": 10_000,
     }
-    for field in ["contact_name", "phone", "phone_key", "email", "category", "call_status", "requirements", "next_action"]:
+    for field in [
+        "contact_name",
+        "phone",
+        "phone_key",
+        "email",
+        "category",
+        "call_status",
+        "requirements",
+        "next_action",
+    ]:
         new_value = values.get(field, "")
         target_value = getattr(target, field, "")
         if new_value and (not target_value or new_value != target_value):
@@ -484,12 +533,18 @@ def _find_or_create_marketing_company(
         # Log activity transition
         try:
             from ..sales_activity import record_activity
-            activity_fields = {"funnel_stage", "sales_progress", "deal_status", "follow_up_completed_at"}
+
+            activity_fields = {
+                "funnel_stage",
+                "sales_progress",
+                "deal_status",
+                "follow_up_completed_at",
+            }
             changed_fields = [k for k in values if k in activity_fields]
             if changed_fields:
                 record_activity(
                     db,
-                    user.id,
+                    user_id,
                     activity_type="stage",
                     event="stage_change",
                     contact_id=target.id,
@@ -497,7 +552,7 @@ def _find_or_create_marketing_company(
                     channel="crm",
                     outcome=str(next(iter(changed_fields))) or "completed",
                     value_inr=float(target.deal_value or 0),
-                    detail=f"Updated from {sheet_name}",
+                    detail=f"Updated from {values.get('source_sheet') or target.source_sheet or 'workbook'}",
                 )
         except Exception:
             pass
@@ -509,6 +564,7 @@ def _find_or_create_marketing_company(
 # -------------------------------------------------------------------------- #
 # Import endpoint
 # -------------------------------------------------------------------------- #
+
 
 @router.post("/workbook", response_model=MarketingImportResult)
 async def import_enhanced_workbook(
@@ -537,8 +593,6 @@ async def import_enhanced_workbook(
 
     if not raw:
         raise HTTPException(status_code=404, detail="Marketing workbook not found")
-
-    file_name = file.filename.split("/")[-1] if file and file.filename else target_path
 
     # Parse all sheets
     sheets_data = _parse_new_workbook(raw)
@@ -596,6 +650,7 @@ async def import_enhanced_workbook(
     call_log_days = 0
     if call_log_rows:
         from sales_activity import apply_call_log
+
         call_log_days = apply_call_log(db, user.id, call_log_rows)
 
     db.commit()
@@ -632,6 +687,7 @@ async def import_enhanced_workbook(
 # Source info endpoint
 # -------------------------------------------------------------------------- #
 
+
 @router.get("/source-info")
 def enhanced_source_info(user: User = Depends(get_current_user)):
     """Report the size and type of the marketing workbook with sheet breakdown."""
@@ -646,8 +702,10 @@ def enhanced_source_info(user: User = Depends(get_current_user)):
         blob.reload()
         raw = blob.download_as_bytes()
 
-        from openpyxl import load_workbook
         from io import BytesIO
+
+        from openpyxl import load_workbook
+
         workbook = load_workbook(filename=BytesIO(raw), read_only=True, data_only=True)
 
         sheets_info: list[dict[str, Any]] = []
@@ -656,14 +714,16 @@ def enhanced_source_info(user: User = Depends(get_current_user)):
             row_count = sum(1 for _ in sheet.iter_rows(values_only=True))
             headers = []
             try:
-                headers = [ _cell(value) for value in next(sheet.iter_rows(values_only=True)) ]
+                headers = [_cell(value) for value in next(sheet.iter_rows(values_only=True))]
             except Exception:
                 pass
-            sheets_info.append({
-                "name": name,
-                "rows": row_count,
-                "headers": headers[:15],
-            })
+            sheets_info.append(
+                {
+                    "name": name,
+                    "rows": row_count,
+                    "headers": headers[:15],
+                }
+            )
         workbook.close()
 
         return {
@@ -682,6 +742,7 @@ def enhanced_source_info(user: User = Depends(get_current_user)):
 # -------------------------------------------------------------------------- #
 # Sync endpoint
 # -------------------------------------------------------------------------- #
+
 
 @router.post("/sync-enhanced")
 def sync_enhanced_marketing(
@@ -711,8 +772,10 @@ def sync_enhanced_marketing(
     if not raw:
         raise HTTPException(status_code=404, detail="Marketing workbook not found")
 
-    from openpyxl import load_workbook
     from io import BytesIO
+
+    from openpyxl import load_workbook
+
     workbook = load_workbook(filename=BytesIO(raw), read_only=True, data_only=True)
 
     # Parse all sheets using same mappers
@@ -775,6 +838,7 @@ def sync_enhanced_marketing(
     call_log_days = 0
     if call_log_rows:
         from sales_activity import apply_call_log
+
         call_log_days = apply_call_log(db, user.id, call_log_rows)
 
     all_sheets: list[str] = []
@@ -937,13 +1001,19 @@ def _upsert_rows_enhanced(
                 skipped += 1
 
             # Log activity transitions
-            activity_fields = {"funnel_stage", "sales_progress", "deal_status", "follow_up_completed_at"}
+            activity_fields = {
+                "funnel_stage",
+                "sales_progress",
+                "deal_status",
+                "follow_up_completed_at",
+            }
             changed_field_keys = [k for k in values if k in activity_fields]
             if changed_field_keys:
                 from ..sales_activity import record_activity
+
                 record_activity(
                     db,
-                    user.id,
+                    user_id,
                     activity_type="stage",
                     event="stage_change",
                     contact_id=target.id,
