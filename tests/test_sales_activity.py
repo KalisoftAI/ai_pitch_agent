@@ -392,4 +392,4 @@ def test_alembic_single_head():
     )
     lines = [line for line in out.stdout.strip().splitlines() if line.strip()]
     assert len(lines) == 1, lines
-    assert "0018_sales_activity" in lines[0]
+    assert "0019_storypoints_marketing_goals" in lines[0]

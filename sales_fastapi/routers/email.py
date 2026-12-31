@@ -95,8 +95,88 @@ def _fetch_filters(payload: EmailFetchIn) -> dict:
 @router.get("/senders", response_model=list[SenderOptionOut])
 def list_senders(
     user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    return settings.gmail_senders(user.email, user.domain)
+    options: list[dict] = []
+    seen_emails: set[str] = set()
+
+    def _add(
+        key: str,
+        label: str,
+        email_address: str,
+        configured: bool,
+        is_default: bool = False,
+    ) -> None:
+        norm = (email_address or "").strip().lower()
+        if not norm or norm in seen_emails:
+            return
+        seen_emails.add(norm)
+        options.append(
+            {
+                "key": key,
+                "label": label,
+                "email_address": email_address.strip(),
+                "configured": bool(configured),
+                "is_default": bool(is_default),
+            }
+        )
+
+    # 1. All saved EmailConnection accounts in the workspace (prioritizing current user)
+    conns = (
+        db.query(EmailConnection)
+        .filter(EmailConnection.secret_encrypted != "")
+        .order_by(
+            (EmailConnection.user_id == user.id).desc(),
+            EmailConnection.is_connected.desc(),
+            EmailConnection.id.desc(),
+        )
+        .all()
+    )
+    for conn in conns:
+        is_kalika = conn.email_address.strip().lower() == KALIKA_CATALOG_SENDER_EMAIL
+        label = "Kalika Enterprises" if is_kalika else conn.email_address.strip()
+        _add(f"conn:{conn.id}", label, conn.email_address, True, is_default=is_kalika)
+
+    # 2. Organization profiles from settings
+    for item in settings.gmail_senders(user.email, user.domain):
+        addr = str(item.get("email_address") or "")
+        _add(
+            str(item.get("key") or ""),
+            str(item.get("label") or ""),
+            addr,
+            bool(item.get("configured")),
+            is_default=bool(item.get("is_default")) and not any(o["is_default"] for o in options),
+        )
+
+    # 3. Ensure Kalika Enterprises Gmail accounts from env are also selectable
+    for key, label, org, skey in (
+        ("kalika2", "Kalika Enterprises", "kalika", "kalika2"),
+        ("kalika", "Kalika Sales", "kalika", "kalika"),
+        ("kalisoftai", "KalisoftAI", "kalisoftai", "kalisoftai"),
+    ):
+        try:
+            addr, pw = settings.gmail_credentials_for_key(org, skey)
+        except ValueError:
+            addr, pw = "", ""
+        if addr:
+            _add(
+                key,
+                label,
+                addr,
+                bool(pw),
+                is_default=(addr.strip().lower() == KALIKA_CATALOG_SENDER_EMAIL)
+                and not any(o["is_default"] for o in options),
+            )
+
+    # 4. Always expose kalikaenterprises@gmail.com as a selectable option
+    _add(
+        KALIKA_CATALOG_SENDER_EMAIL,
+        "Kalika Enterprises",
+        KALIKA_CATALOG_SENDER_EMAIL,
+        False,
+        is_default=not any(o["is_default"] for o in options),
+    )
+    return options
 
 
 @router.get("/connections", response_model=list[EmailConnectionOut])
@@ -252,18 +332,26 @@ KALIKA_CATALOG_SENDER_EMAIL = "kalikaenterprises@gmail.com"
 STRETCH_CATALOG_BUCKET = "kalika_enterprises"
 STRETCH_CATALOG_BLOB = "docs/Kalika_enterprise_catalog.pdf"
 STRETCH_CATALOG_FILENAME = "Kalika_Enterprise_Stretch_Film_Catalog.pdf"
-STRETCH_CATALOG_SUBJECT = "Stretch Film Product Profile & Catalog | Kalika Enterprises"
+STRETCH_CATALOG_SUBJECT = (
+    "Introduction to Kalika Enterprises | Stretch Film Manufacturer & Supplier"
+)
 STRETCH_CATALOG_BODY = (
-    "Dear {{company_name}} Team,\n\n"
+    "Dear Sir,\n\n"
     "Greetings from Kalika Enterprises!\n\n"
-    "We are pleased to introduce Kalika Enterprises as a manufacturer and supplier of "
-    "Stretch Film packaging solutions.\n\n"
-    "We would like to share our product profile and catalog for your reference. "
-    "Please find our Stretch Film catalog attached to this email.\n\n"
-    "We would appreciate the opportunity to understand your packaging requirements and "
-    "explore a potential business association.\n\n"
-    "Please feel free to contact us for product specifications, pricing, and bulk order inquiries.\n\n"
-    "Looking forward to hearing from you.\n\n"
+    "We are pleased to introduce Kalika Enterprises, a manufacturer and supplier of "
+    "high-quality Stretch Film solutions for industrial and packaging applications.\n\n"
+    "We offer a wide range of Stretch Films designed to ensure secure packaging, "
+    "excellent stretchability, strong load holding and tear resistance.\n\n"
+    "Our Product Highlights:\n"
+    "- High-quality Stretch Film\n"
+    "- Multiple sizes and micron specifications\n"
+    "- Plain and printed stretch films\n"
+    "- Customized packaging solutions\n"
+    "- Bulk supply capabilities\n\n"
+    "We have attached our Company Profile for your reference.\n\n"
+    "We would appreciate an opportunity to understand your packaging requirements and "
+    "explore potential business collaboration with {{company_name}}.\n\n"
+    "Looking forward to your response.\n\n"
     "Best Regards,\n"
     "Kalika Enterprises"
 )
@@ -272,6 +360,8 @@ STRETCH_CATALOG_BODY = (
 class SendCatalogIn(BaseModel):
     company_name: str = Field(..., min_length=1, max_length=255)
     to: str = Field(..., min_length=3, max_length=320)
+    cc: str = Field(default="", max_length=1000)
+    bcc: str = Field(default="", max_length=1000)
     subject: str = Field(default=STRETCH_CATALOG_SUBJECT, min_length=1, max_length=500)
     body: str = Field(default="", max_length=20000)
     sender_key: str = Field(default="")
@@ -280,43 +370,82 @@ class SendCatalogIn(BaseModel):
 def _resolve_catalog_sender(
     db: Session, user: User, sender_key: str = ""
 ) -> tuple[str, str, str, int]:
-    """Resolve SMTP host/port/user/password for kalikaenterprises@gmail.com.
-
-    Product Catalog emails must always be sent from the connected Kalika
-    Enterprises Gmail account (kalikaenterprises@gmail.com), never silently
-    falling back to another organization's sender.
-    """
+    """Resolve SMTP host/port/user/password for the selected sender or kalikaenterprises@gmail.com."""
     from sqlalchemy import func
 
-    target_email = KALIKA_CATALOG_SENDER_EMAIL
-
-    # 1. Prefer an active/saved EmailConnection for kalikaenterprises@gmail.com
-    conn = (
-        db.query(EmailConnection)
-        .filter(
-            func.lower(EmailConnection.email_address) == target_email,
-            EmailConnection.secret_encrypted != "",
-        )
-        .order_by(
-            (EmailConnection.user_id == user.id).desc(),
-            EmailConnection.is_connected.desc(),
-            EmailConnection.id.desc(),
-        )
-        .first()
-    )
-    if conn is not None:
-        pw = decrypt_secret(conn.secret_encrypted)
-        if pw:
-            return (
-                (conn.smtp_host or settings.SMTP_HOST or "smtp.gmail.com").strip(),
-                int(conn.smtp_port or settings.SMTP_PORT or 587),
-                conn.email_address,
-                pw,
-            )
-
-    # 2. Check configured Kalika Gmail env credentials matching kalikaenterprises@gmail.com
     smtp_host = (settings.SMTP_HOST or "smtp.gmail.com").strip()
     smtp_port = int(settings.SMTP_PORT or 587)
+    key = (sender_key or "").strip()
+
+    def _from_db_email(target_email: str) -> tuple[str, str, str, int] | None:
+        conn = (
+            db.query(EmailConnection)
+            .filter(
+                func.lower(EmailConnection.email_address) == target_email.lower(),
+                EmailConnection.secret_encrypted != "",
+            )
+            .order_by(
+                (EmailConnection.user_id == user.id).desc(),
+                EmailConnection.is_connected.desc(),
+                EmailConnection.id.desc(),
+            )
+            .first()
+        )
+        if conn is not None:
+            pw = decrypt_secret(conn.secret_encrypted)
+            if pw:
+                return (
+                    (conn.smtp_host or smtp_host).strip(),
+                    int(conn.smtp_port or smtp_port),
+                    conn.email_address,
+                    pw,
+                )
+        return None
+
+    # 1. Explicit connection ID ("conn:<id>")
+    if key.startswith("conn:"):
+        try:
+            conn_id = int(key.split(":", 1)[1])
+        except ValueError:
+            conn_id = 0
+        if conn_id:
+            conn = db.query(EmailConnection).filter(EmailConnection.id == conn_id).first()
+            if conn is not None and conn.secret_encrypted:
+                pw = decrypt_secret(conn.secret_encrypted)
+                if pw:
+                    return (
+                        (conn.smtp_host or smtp_host).strip(),
+                        int(conn.smtp_port or smtp_port),
+                        conn.email_address,
+                        pw,
+                    )
+
+    # 2. Explicit email address selected
+    if "@" in key:
+        found = _from_db_email(key)
+        if found:
+            return found
+
+    # 3. Explicit profile key ("kalika", "kalika2", "kalisoftai")
+    if key and not key.startswith("conn:"):
+        for org in ("kalika", "kalisoftai"):
+            try:
+                addr, pw = settings.gmail_credentials_for_key(org, key)
+            except ValueError:
+                continue
+            if addr and pw:
+                return smtp_host, smtp_port, addr, pw
+            if addr:
+                found = _from_db_email(addr)
+                if found:
+                    return found
+
+    # 4. Default to kalikaenterprises@gmail.com (DB first, then env)
+    target_email = KALIKA_CATALOG_SENDER_EMAIL
+    found = _from_db_email(target_email)
+    if found:
+        return found
+
     for addr_attr, pw_attr in (
         ("GMAIL_ADDRESS_KALIKA2", "GMAIL_APP_PASSWORD_KALIKA2"),
         ("GMAIL_ADDRESS_KALIKA", "GMAIL_APP_PASSWORD_KALIKA"),
@@ -330,8 +459,7 @@ def _resolve_catalog_sender(
     raise HTTPException(
         status_code=503,
         detail=(
-            f"Kalika Enterprises Gmail account ({target_email}) is not connected "
-            "or missing SMTP credentials."
+            f"Selected sender ({key or target_email}) is not connected or missing SMTP credentials."
         ),
     )
 
@@ -435,6 +563,8 @@ def send_stretch_film_catalog(
             from_email=from_addr,
             retries=3,
             attachments=[(STRETCH_CATALOG_FILENAME, pdf_bytes, "application/pdf")],
+            cc=payload.cc.strip(),
+            bcc=payload.bcc.strip(),
         )
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"Email sending failed: {exc}") from exc

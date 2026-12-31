@@ -51,7 +51,17 @@ def test_catalog_sender_requires_and_prefers_kalika_account(
     captured = {}
 
     def fake_send(
-        self, to, subject, body, from_email=None, *, html=False, retries=2, attachments=None
+        self,
+        to,
+        subject,
+        body,
+        from_email=None,
+        *,
+        html=False,
+        retries=2,
+        attachments=None,
+        cc="",
+        bcc="",
     ):
         captured["smtp_user"] = self.user
         captured["from_email"] = from_email
@@ -158,6 +168,88 @@ def test_mail_sender_retries_smtp_disconnect_with_ssl_fallback(monkeypatch):
     assert ("smtp", "smtp.gmail.com", 587) in calls
     assert ("smtp_ssl", "smtp.gmail.com", 465) in calls
     assert ("send_message", "kalikaenterprises@gmail.com", "buyer@acme.in") in calls
+
+
+def test_senders_list_multiple_connected_accounts_and_default_template(
+    client, auth_headers, db_session, monkeypatch
+):
+    user = db_session.query(User).filter(User.email == "tester@kalisoftai.com").first()
+    conn1 = EmailConnection(
+        user_id=user.id,
+        email_address="kalikaenterprises@gmail.com",
+        imap_host="imap.gmail.com",
+        imap_port=993,
+        smtp_host="smtp.gmail.com",
+        smtp_port=587,
+        secret_encrypted=encrypt_secret("pw1"),
+        is_connected=True,
+    )
+    conn2 = EmailConnection(
+        user_id=user.id,
+        email_address="sales.kalikaenterprises@gmail.com",
+        imap_host="imap.gmail.com",
+        imap_port=993,
+        smtp_host="smtp.gmail.com",
+        smtp_port=587,
+        secret_encrypted=encrypt_secret("pw2"),
+        is_connected=True,
+    )
+    db_session.add_all([conn1, conn2])
+    db_session.commit()
+
+    senders_res = client.get("/api/email/senders", headers=auth_headers)
+    assert senders_res.status_code == 200
+    emails = [s["email_address"] for s in senders_res.json()]
+    assert "kalikaenterprises@gmail.com" in emails
+    assert "sales.kalikaenterprises@gmail.com" in emails
+
+    tpl_res = client.get("/api/email/stretch-film-catalog", headers=auth_headers)
+    assert tpl_res.status_code == 200
+    assert (
+        tpl_res.json()["default_subject"]
+        == "Introduction to Kalika Enterprises | Stretch Film Manufacturer & Supplier"
+    )
+    assert "Our Product Highlights:" in tpl_res.json()["default_body"]
+
+    monkeypatch.setattr(email_router, "_fetch_stretch_catalog_pdf", lambda: (b"%PDF-1.4 test", 13))
+    captured = {}
+
+    def fake_send(
+        self,
+        to,
+        subject,
+        body,
+        from_email=None,
+        *,
+        html=False,
+        retries=2,
+        attachments=None,
+        cc="",
+        bcc="",
+    ):
+        captured["from_email"] = from_email
+        captured["cc"] = cc
+        captured["bcc"] = bcc
+        return {"sent": True, "to": to, "from": from_email, "message_id": "<multi-1@gmail.com>"}
+
+    monkeypatch.setattr(MailSender, "send", fake_send)
+
+    send_res = client.post(
+        "/api/email/send-catalog",
+        headers=auth_headers,
+        json={
+            "company_name": "Ferrero",
+            "to": "buyer@ferrero.com",
+            "cc": "cc@ferrero.com",
+            "bcc": "bcc@kalika.in",
+            "sender_key": f"conn:{conn2.id}",
+        },
+    )
+    assert send_res.status_code == 200, send_res.text
+    assert send_res.json()["from"] == "sales.kalikaenterprises@gmail.com"
+    assert captured["from_email"] == "sales.kalikaenterprises@gmail.com"
+    assert captured["cc"] == "cc@ferrero.com"
+    assert captured["bcc"] == "bcc@kalika.in"
 
 
 def test_mail_sender_does_not_retry_permanent_auth_error(monkeypatch):

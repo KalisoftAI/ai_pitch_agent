@@ -753,8 +753,10 @@ export function MarketingCompanies({ onNotice }) {
   const [catalogForm, setCatalogForm] = useState({
     company_name: "",
     to: "",
-    subject: "Stretch Film Product Profile & Catalog | Kalika Enterprises",
-    body: "Dear {{company_name}} Team,\n\nGreetings from Kalika Enterprises!\n\nWe are pleased to introduce Kalika Enterprises as a manufacturer and supplier of Stretch Film packaging solutions.\n\nWe would like to share our product profile and catalog for your reference. Please find our Stretch Film catalog attached to this email.\n\nWe would appreciate the opportunity to understand your packaging requirements and explore a potential business association.\n\nPlease feel free to contact us for product specifications, pricing, and bulk order inquiries.\n\nLooking forward to hearing from you.\n\nBest Regards,\nKalika Enterprises",
+    cc: "",
+    bcc: "",
+    subject: "Introduction to Kalika Enterprises | Stretch Film Manufacturer & Supplier",
+    body: "Dear Sir,\n\nGreetings from Kalika Enterprises!\n\nWe are pleased to introduce Kalika Enterprises, a manufacturer and supplier of high-quality Stretch Film solutions for industrial and packaging applications.\n\nWe offer a wide range of Stretch Films designed to ensure secure packaging, excellent stretchability, strong load holding and tear resistance.\n\nOur Product Highlights:\n- High-quality Stretch Film\n- Multiple sizes and micron specifications\n- Plain and printed stretch films\n- Customized packaging solutions\n- Bulk supply capabilities\n\nWe have attached our Company Profile for your reference.\n\nWe would appreciate an opportunity to understand your packaging requirements and explore potential business collaboration with {{company_name}}.\n\nLooking forward to your response.\n\nBest Regards,\nKalika Enterprises",
   });
   const [catalogPreview, setCatalogPreview] = useState(false);
   const [catalogBusy, setCatalogBusy] = useState(false);
@@ -1419,11 +1421,11 @@ export function MarketingCompanies({ onNotice }) {
       const options = await request("/email/senders");
       const list = Array.isArray(options) ? options : [];
       setSenderOptions(list);
-      setSenderKey((current) =>
-        list.some((option) => option.key === current)
-          ? current
-          : (list.find((option) => option.is_default)?.key || ""),
-      );
+      setSenderKey((current) => {
+        if (list.some((option) => option.key === current)) return current;
+        const kalikaOpt = list.find((o) => (o.email_address || "").toLowerCase() === "kalikaenterprises@gmail.com");
+        return kalikaOpt?.key || list.find((option) => option.is_default)?.key || list[0]?.key || "";
+      });
     } catch {
       setSenderOptions([]);
       setSenderKey("");
@@ -2105,6 +2107,8 @@ export function MarketingCompanies({ onNotice }) {
         body: JSON.stringify({
           company_name: companyName,
           to: toEmail,
+          cc: catalogForm.cc || "",
+          bcc: catalogForm.bcc || "",
           subject: catalogForm.subject,
           body: catalogForm.body,
           sender_key: senderKey || "",
@@ -2130,7 +2134,10 @@ export function MarketingCompanies({ onNotice }) {
       {senderOptions.length ? (
         <select value={senderKey} onChange={(event) => setSenderKey(event.target.value)} aria-label="Sending email account">
           {senderOptions.map((option) => (
-            <option key={option.key} value={option.key}>{option.label} - {option.email_address}</option>
+            <option key={option.key} value={option.key}>
+              {option.label ? `${option.label} - ${option.email_address}` : option.email_address}
+              {option.configured === false ? " (not connected)" : ""}
+            </option>
           ))}
         </select>
       ) : <small className="muted">No configured email sender</small>}
@@ -2227,6 +2234,22 @@ export function MarketingCompanies({ onNotice }) {
                       placeholder="e.g. procurement@company.com"
                       value={catalogForm.to}
                       onChange={(e) => setCatalogForm((p) => ({ ...p, to: e.target.value }))}
+                    />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    CC (optional)
+                    <input
+                      placeholder="comma-separated emails"
+                      value={catalogForm.cc || ""}
+                      onChange={(e) => setCatalogForm((p) => ({ ...p, cc: e.target.value }))}
+                    />
+                  </label>
+                  <label style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12, fontWeight: 600 }}>
+                    BCC (optional)
+                    <input
+                      placeholder="comma-separated emails"
+                      value={catalogForm.bcc || ""}
+                      onChange={(e) => setCatalogForm((p) => ({ ...p, bcc: e.target.value }))}
                     />
                   </label>
                 </div>

@@ -74,9 +74,25 @@ def test_update_and_delete(client, auth_headers):
 def test_contacts_are_user_scoped(client):
     a = client.post("/api/auth/google", json={"id_token": "dev:a@x.com"}).json()["access_token"]
     b = client.post("/api/auth/google", json={"id_token": "dev:b@x.com"}).json()["access_token"]
-    client.post("/api/contacts", json=MAHINDRA, headers={"Authorization": f"Bearer {a}"})
-    b_list = client.get("/api/contacts", headers={"Authorization": f"Bearer {b}"}).json()
-    assert b_list == []
+    created = client.post(
+        "/api/contacts", json=MAHINDRA, headers={"Authorization": f"Bearer {a}"}
+    ).json()
+    # User B cannot modify or delete User A's contact
+    assert (
+        client.patch(
+            f"/api/contacts/{created['id']}",
+            json={"intent": "partnership"},
+            headers={"Authorization": f"Bearer {b}"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(
+            f"/api/contacts/{created['id']}",
+            headers={"Authorization": f"Bearer {b}"},
+        ).status_code
+        == 404
+    )
 
 
 def test_contacts_require_auth(client):

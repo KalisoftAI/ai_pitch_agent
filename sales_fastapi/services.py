@@ -674,6 +674,8 @@ class MailSender:
         html: bool = False,
         retries: int = 2,
         attachments: list[tuple[str, bytes, str]] | None = None,
+        cc: str = "",
+        bcc: str = "",
     ) -> dict[str, Any]:
         """Send one message with Message-ID header and bounded retries.
 
@@ -689,6 +691,10 @@ class MailSender:
         msg = MIMEMultipart("mixed" if attachments else "alternative")
         msg["From"] = from_email
         msg["To"] = to
+        if cc and cc.strip():
+            msg["Cc"] = cc.strip()
+        if bcc and bcc.strip():
+            msg["Bcc"] = bcc.strip()
         msg["Subject"] = subject
         msg["Message-ID"] = message_id
         msg["X-Mailer"] = "Kalika Sales Outreach"

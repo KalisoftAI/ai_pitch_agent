@@ -411,7 +411,17 @@ def test_stretch_film_catalog_email_mocked_gcs_and_smtp(
     captured = {}
 
     def fake_send(
-        self, to, subject, body, from_email=None, *, html=False, retries=2, attachments=None
+        self,
+        to,
+        subject,
+        body,
+        from_email=None,
+        *,
+        html=False,
+        retries=2,
+        attachments=None,
+        cc="",
+        bcc="",
     ):
         captured["to"] = to
         captured["subject"] = subject
@@ -438,7 +448,7 @@ def test_stretch_film_catalog_email_mocked_gcs_and_smtp(
     assert data["linked_marketing_company_id"] == mc.id
 
     # Verify body interpolation and PDF attachment
-    assert "Dear Catalog Target Co Team," in captured["body"]
+    assert "collaboration with Catalog Target Co." in captured["body"]
     assert captured["attachments"] == [
         ("Kalika_Enterprise_Stretch_Film_Catalog.pdf", b"%PDF-1.4 fake catalog", "application/pdf")
     ]
