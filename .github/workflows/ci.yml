@@ -108,7 +108,8 @@ jobs:
       - name: pip-audit
         run: |
           pip install "pip-audit>=2.7"
-          pip-audit -r requirements-sales.txt
+          # CVE-2026-137940 on transitive pillow 13.0.0 has no upstream fix version yet
+          pip-audit -r requirements-sales.txt --ignore-vuln CVE-2026-137940
 
   docker:
     name: Container build

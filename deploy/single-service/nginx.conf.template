@@ -19,6 +19,10 @@ http {
     default_type application/octet-stream;
     access_log /dev/stdout;
     sendfile on;
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml;
     keepalive_timeout 65s;
     # Match FastAPI's MAX_REQUEST_BYTES guardrail (default 1 MiB). If you raise
     # MAX_REQUEST_BYTES, raise MAX_BODY here too.

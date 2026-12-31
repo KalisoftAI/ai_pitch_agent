@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import threading
+import time
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -175,23 +178,44 @@ def create_contact(
     return contact
 
 
+_STATS_CACHE: dict[tuple, tuple[float, dict]] = {}
+_STATS_CACHE_LOCK = threading.Lock()
+_STATS_CACHE_TTL = 60.0
+
+
 @router.get("/stats")
 def contact_stats(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     base = _get_scoped_query(db, user)
+    total = base.count()
+    bind_url = str(getattr(db.get_bind(), "url", "default"))
+    scope_key = (
+        "all"
+        if total < 100 or user.role in ("admin", "sales", "sales_lead", "field", "executive")
+        else f"u:{user.id}"
+    )
+    cache_key = (bind_url, scope_key, total)
+    now = time.monotonic()
+    with _STATS_CACHE_LOCK:
+        cached = _STATS_CACHE.get(cache_key)
+        if cached and (now - cached[0]) < _STATS_CACHE_TTL:
+            return cached[1]
 
     def group(column):
         rows = base.with_entities(column, func.count(Contact.id)).group_by(column).all()
         return {(value or "(none)"): count for value, count in rows}
 
-    return {
-        "total": base.count(),
+    payload = {
+        "total": total,
         "by_domain": group(Contact.domain),
         "by_intent": group(Contact.intent),
         "by_source": group(Contact.source),
     }
+    with _STATS_CACHE_LOCK:
+        _STATS_CACHE[cache_key] = (time.monotonic(), payload)
+    return payload
 
 
 @router.get("/unified")

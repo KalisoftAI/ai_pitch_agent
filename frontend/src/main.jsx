@@ -366,19 +366,12 @@ function Overview({ config, onNavigate, onNotice, health, setHealth }) {
   const [stats, setStats] = useState(null);
   const [unified, setUnified] = useState(null);
   const [contacts, setContacts] = useState([]);
-  const refresh = async () => {
-    const results = await Promise.allSettled([
-      request("/contacts/stats"),
-      request("/contacts/unified/stats"),
-      request("/contacts?limit=5"),
-      request("/health"),
-    ]);
-    if (results[0].status === "fulfilled") setStats(results[0].value);
-    if (results[1].status === "fulfilled") setUnified(results[1].value);
-    if (results[2].status === "fulfilled") setContacts((results[2].value || []).slice(0, 5));
-    if (results[3].status === "fulfilled") setHealth(results[3].value);
-    const firstErr = results.find((r) => r.status === "rejected");
-    if (firstErr) onNotice({ type: "error", text: firstErr.reason?.message || "Dashboard load warning" });
+  const refresh = () => {
+    const warn = (err) => onNotice({ type: "error", text: err?.message || "Dashboard load warning" });
+    request("/health").then(setHealth).catch(warn);
+    request("/contacts?limit=5").then((rows) => setContacts((rows || []).slice(0, 5))).catch(warn);
+    request("/contacts/stats").then(setStats).catch(warn);
+    request("/contacts/unified/stats").then(setUnified).catch(warn);
   };
   useEffect(() => { refresh(); }, []);
   const openView = (view) => { sessionStorage.setItem("contacts_unified_view", view); onNavigate("contacts"); };

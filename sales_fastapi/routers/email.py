@@ -138,6 +138,7 @@ def list_senders(
         _add(f"conn:{conn.id}", label, conn.email_address, True, is_default=is_kalika)
 
     # 2. Organization profiles from settings
+    org = settings.gmail_organization(user.email, user.domain)
     for item in settings.gmail_senders(user.email, user.domain):
         addr = str(item.get("email_address") or "")
         _add(
@@ -148,34 +149,35 @@ def list_senders(
             is_default=bool(item.get("is_default")) and not any(o["is_default"] for o in options),
         )
 
-    # 3. Ensure Kalika Enterprises Gmail accounts from env are also selectable
-    for key, label, org, skey in (
-        ("kalika2", "Kalika Enterprises", "kalika", "kalika2"),
-        ("kalika", "Kalika Sales", "kalika", "kalika"),
-        ("kalisoftai", "KalisoftAI", "kalisoftai", "kalisoftai"),
-    ):
-        try:
-            addr, pw = settings.gmail_credentials_for_key(org, skey)
-        except ValueError:
-            addr, pw = "", ""
-        if addr:
-            _add(
-                key,
-                label,
-                addr,
-                bool(pw),
-                is_default=(addr.strip().lower() == KALIKA_CATALOG_SENDER_EMAIL)
-                and not any(o["is_default"] for o in options),
-            )
+    # 3. For non-Kalika orgs (e.g. KalisoftAI), also expose Kalika Enterprises
+    #    senders so Product Catalog emails can be sent from kalikaenterprises@gmail.com.
+    if org != "kalika":
+        for key, label, skey in (
+            ("kalika2", "Kalika Enterprises", "kalika2"),
+            ("kalika", "Kalika Sales", "kalika"),
+        ):
+            try:
+                addr, pw = settings.gmail_credentials_for_key("kalika", skey)
+            except ValueError:
+                addr, pw = "", ""
+            if addr:
+                _add(
+                    key,
+                    label,
+                    addr,
+                    bool(pw),
+                    is_default=(addr.strip().lower() == KALIKA_CATALOG_SENDER_EMAIL)
+                    and not any(o["is_default"] for o in options),
+                )
 
-    # 4. Always expose kalikaenterprises@gmail.com as a selectable option
-    _add(
-        KALIKA_CATALOG_SENDER_EMAIL,
-        "Kalika Enterprises",
-        KALIKA_CATALOG_SENDER_EMAIL,
-        False,
-        is_default=not any(o["is_default"] for o in options),
-    )
+        # Always expose kalikaenterprises@gmail.com as a selectable option
+        _add(
+            KALIKA_CATALOG_SENDER_EMAIL,
+            "Kalika Enterprises",
+            KALIKA_CATALOG_SENDER_EMAIL,
+            False,
+            is_default=not any(o["is_default"] for o in options),
+        )
     return options
 
 
