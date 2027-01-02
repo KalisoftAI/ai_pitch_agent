@@ -184,6 +184,53 @@ def _rate_context(db: Session, user: User) -> str:
     )
 
 
+_DEFAULT_PROMPTS: dict = {
+    "version": "1.0-builtin",
+    "prompts": [
+        {
+            "id": "PR-01",
+            "task": "customer_feedback_summary",
+            "model": "gemini-2.5-flash",
+            "variables": ["feedback_text", "company"],
+            "human_review": True,
+            "prompt": "Summarize customer feedback and extract key action items.",
+        },
+        {
+            "id": "PR-02",
+            "task": "journey_next_step",
+            "model": "gemini-2.5-flash",
+            "variables": ["company", "stage", "history"],
+            "human_review": True,
+            "prompt": "Recommend the next sales follow-up step.",
+        },
+        {
+            "id": "PR-03",
+            "task": "outreach_email_draft",
+            "model": "gemini-2.5-flash",
+            "variables": ["company", "product"],
+            "human_review": True,
+            "prompt": "Draft a concise B2B packaging outreach email.",
+        },
+        {
+            "id": "PR-04",
+            "task": "whatsapp_reply_suggest",
+            "model": "gemma-4-27b-it",
+            "variables": ["message", "contact"],
+            "human_review": True,
+            "prompt": "Suggest a polite WhatsApp reply.",
+        },
+        {
+            "id": "PR-05",
+            "task": "voice_context",
+            "model": "gemini-2.5-flash",
+            "variables": ["transcript"],
+            "human_review": True,
+            "prompt": "Extract customer context from call transcript.",
+        },
+    ],
+}
+
+
 def _load_prompts() -> dict:
     if PROMPTS_LOCAL.exists():
         return json.loads(PROMPTS_LOCAL.read_text(encoding="utf-8"))
@@ -194,8 +241,8 @@ def _load_prompts() -> dict:
         creds, _ = google.auth.default()
         blob = storage.Client(credentials=creds).bucket("kalika_enterprises").blob(PROMPTS_GCS)
         return json.loads(blob.download_as_bytes().decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"prompt samples unavailable: {exc}") from exc
+    except Exception:
+        return _DEFAULT_PROMPTS
 
 
 @router.get("/preflight")

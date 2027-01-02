@@ -201,6 +201,37 @@ def probe_audio(data: bytes, suffix: str = ".wav") -> dict:
         sil_durations = [float(x) for x in re.findall(r"silence_duration:\s*([\d.]+)", sil)]
         if stats["duration_sec"]:
             stats["silence_ratio"] = round(min(1.0, sum(sil_durations) / stats["duration_sec"]), 3)
+        if stats["probe"] == "unavailable" and (suffix or "").lower() == ".wav":
+            import io
+            import math
+            import struct
+            import wave
+
+            try:
+                with wave.open(io.BytesIO(data), "rb") as wf:
+                    sr = wf.getframerate()
+                    ch = wf.getnchannels()
+                    sw = wf.getsampwidth()
+                    nf = wf.getnframes()
+                    if sr > 0 and nf > 0:
+                        stats["duration_sec"] = round(nf / float(sr), 2)
+                        stats["sample_rate"] = int(sr)
+                        stats["channels"] = int(ch)
+                        stats["probe"] = "wave"
+                        if sw == 2:
+                            raw_frames = wf.readframes(nf)
+                            samples = struct.unpack(f"<{len(raw_frames) // 2}h", raw_frames)
+                            if samples:
+                                peak = max(abs(s) for s in samples)
+                                rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+                                stats["max_volume_db"] = (
+                                    round(20 * math.log10(peak / 32768.0), 1) if peak else -96.0
+                                )
+                                stats["mean_volume_db"] = (
+                                    round(20 * math.log10(rms / 32768.0), 1) if rms else -96.0
+                                )
+            except Exception:
+                pass
     finally:
         try:
             os.unlink(path)

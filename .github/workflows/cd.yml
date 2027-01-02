@@ -23,6 +23,7 @@ jobs:
   resolve:
     runs-on: ubuntu-latest
     outputs:
+      deploy_enabled: ${{ steps.map.outputs.deploy_enabled }}
       environment: ${{ steps.map.outputs.environment }}
       service: ${{ steps.map.outputs.service }}
       app_env: ${{ steps.map.outputs.app_env }}
@@ -47,6 +48,11 @@ jobs:
     steps:
       - id: map
         run: |
+          if [ "${{ github.repository }}" != "KalisoftAI/ai_pitch_agent" ] && [ -z "${{ vars.GCP_PROJECT_ID }}" ]; then
+            echo "Skipping CD on fork/unconfigured repository (${{ github.repository }})"
+            echo "deploy_enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "${{ vars.GCP_PROJECT_ID }}" ] || [ -z "${{ vars.GCP_REGION }}" ] || \
              [ -z "${{ vars.ARTIFACT_REPOSITORY }}" ] || [ -z "${{ vars.CLOUD_SQL_INSTANCE }}" ] || \
              [ -z "${{ vars.GCS_BUCKET }}" ] || [ -z "${{ vars.GCS_PATH }}" ] || \
@@ -111,6 +117,7 @@ jobs:
             *) echo "CORS_ORIGINS must include FRONTEND_URL origin"; exit 1 ;;
           esac
           {
+            echo "deploy_enabled=true"
             echo "environment=$ENV"; echo "service=$SVC"; echo "app_env=$APP";
             echo "deploy_env=$DEPLOY_ENV";
             echo "max_instances=$MAX"; echo "frontend_url=$FE";
@@ -128,6 +135,7 @@ jobs:
   deploy:
     name: Build & deploy (${{ needs.resolve.outputs.environment }})
     needs: resolve
+    if: needs.resolve.outputs.deploy_enabled == 'true'
     runs-on: ubuntu-latest
     environment: ${{ needs.resolve.outputs.environment }}
     steps:
