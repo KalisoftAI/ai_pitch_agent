@@ -132,7 +132,9 @@ def test_parse_when_handles_real_world_formats():
         2026, 1, 15, 23, 30
     )
     assert parse_event_when("5, 6, 7, 8 FEBRUARY - 2026")["starts_at"] == datetime(2026, 2, 1)
-    assert parse_event_when("sept 24 -25 Denver colorado")["starts_at"] == datetime(2026, 9, 24)
+    assert parse_event_when("sept 24 -25 Denver colorado")["starts_at"] == datetime(
+        datetime.now().year, 9, 24
+    )
     assert parse_event_when(datetime(2026, 9, 23, 15, 30))["starts_at"] == datetime(
         2026, 9, 23, 15, 30
     )
